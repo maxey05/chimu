@@ -1,39 +1,72 @@
 package com.chimu.ui
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.border
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.chimu.BudgetLevel
 import com.chimu.BudgetRules
 import com.chimu.ChimuApp
+import com.chimu.DashboardMath
+import com.chimu.GoalProgress
+import com.chimu.GoalRules
 import com.chimu.Identity
 import com.chimu.Ledger
-import com.chimu.Money
+import com.chimu.MonthTotals
 import com.chimu.TopCategories
+import com.chimu.VsLastMonth
+import com.chimu.ui.theme.ChimuIcons
+import com.chimu.ui.theme.chimu
+import java.time.LocalDate
 import java.time.YearMonth
 
 /**
- * Dashboard tab: this month at a glance, and what is coming up. What was spent and earned, where the money went by
- * category, then the three fullest budgets and the lists for Budgets, Recurring and Goals (v6: the Plan tab was
- * folded in here). The web dashboard stays the place for the full charts and export.
+ * Dashboard tab, the "Donut first" layout: pick a month and year, see the month as a glowing ring (what was spent out of the
+ * monthly budget), the top categories, a small income / spent / net panel with a look back at last month, and then the three
+ * Plan ahead cards (Budgets, Recurring, Goals). Each card's pencil opens its own screen, and the arrow under the Budgets and
+ * Goals cards opens the rows that are not shown at first. When a goal is reached, Chimu cheers once.
+ *
+ * [active] is true only while this tab is the one on screen. The pager keeps the next tab ready off-screen, and the
+ * "Goal reached!" sheet must not pop up over a different tab.
  */
 @Composable
 fun DashboardScreen(
@@ -42,68 +75,248 @@ fun DashboardScreen(
     onBudgets: () -> Unit,
     onRecurring: () -> Unit,
     onGoals: () -> Unit,
+    active: Boolean = true,
 ) {
+    val me = identity.userId
     val txns by app.repo.txns.collectAsState()
     val budgets by app.repo.budgets.collectAsState()
+    val goals by app.repo.goals.collectAsState()
+    val wallets by app.repo.allWallets.collectAsState()
     val groupSnapshot by app.repo.groups.collectAsState()
-    val month = remember { YearMonth.now().toString() }
-    val totals = remember(txns, month) { Ledger.monthTotals(txns, month) }
-    val topCategories = remember(txns, month, identity.userId) { TopCategories.top(txns, month, identity.userId) }
-    val topBudgets = remember(budgets, txns, groupSnapshot, month, identity.userId) {
-        BudgetRules.top(BudgetRules.usageList(identity.userId, budgets, txns, groupSnapshot, month), HOME_BUDGETS)
+    val rules by app.recurring.rules.collectAsState()
+    LaunchedEffect(me, txns) { app.recurring.load(me) }
+
+    val today = remember { LocalDate.now() }
+    // The chosen month, kept as "YYYY-MM" so it survives a rotation.
+    var picked by rememberSaveable { mutableStateOf(YearMonth.from(today).toString()) }
+    val month = remember(picked) { YearMonth.parse(picked) }
+
+    val totals = remember(txns, picked) { Ledger.monthTotals(txns, picked) }
+    val categories = remember(txns, picked, me) { TopCategories.spentByCategory(txns, picked, me) }
+    val limit = remember(budgets, me) { DashboardMath.monthlyLimit(me, budgets) }
+    val donut = remember(categories, totals, limit) { DashboardMath.donut(categories, totals.spent, limit) }
+    val topCategories = remember(categories) { categories.take(TopCategories.HOME_LIMIT) }
+    val vsLast = remember(txns, month, today) { DashboardMath.vsLastMonth(txns, month, today) }
+    val usages = remember(budgets, txns, groupSnapshot, picked, me) {
+        BudgetRules.usageList(me, budgets, txns, groupSnapshot, picked).sortedByDescending { it.percent }
+    }
+    val due = remember(rules, me, today) { DashboardMath.dueSoon(me, rules, today) }
+    val progress = remember(goals, wallets, txns, me, today) {
+        // Goals still being saved for come first; the ones that are done follow.
+        GoalRules.progressList(GoalRules.visible(me, goals), wallets, txns, today.toString()).sortedBy { it.reached }
+    }
+    val yearChoices = remember(txns, today, month) { (DashboardMath.years(txns, today) + month.year).distinct().sortedDescending() }
+
+    // "Goal reached!" shows once per goal, and only while this tab is the one in view.
+    var celebrating by remember { mutableStateOf<GoalProgress?>(null) }
+    LaunchedEffect(progress, active) {
+        if (active && celebrating == null) celebrating = app.celebrations.pending(me, progress)
+    }
+    val finishCelebration: () -> Unit = {
+        celebrating?.let { app.celebrations.markCelebrated(me, it.goal.id) }
+        celebrating = null
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(bottom = LocalNavInset.current),
-    ) {
-        Text(
-            "Dashboard",
-            style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp),
-        )
-        Text(
-            Ledger.monthLabel(month),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
-        )
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatTile("Spent", totals.spent, Modifier.weight(1f))
-                StatTile("Income", totals.income, Modifier.weight(1f))
+    Box(Modifier.fillMaxSize()) {
+        TopWash(Modifier.align(Alignment.TopStart))
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = LocalNavInset.current),
+        ) {
+            Text(
+                "Dashboard",
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, fontWeight = FontWeight.SemiBold),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp).semantics { heading() },
+            )
+            Row(
+                Modifier.fillMaxWidth().padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+            ) {
+                PickerPill(
+                    title = "Month",
+                    valueText = DashboardMath.monthName(month),
+                    choices = DashboardMath.monthNames,
+                    selectedIndex = month.monthValue - 1,
+                    menuWidth = 200.dp,
+                    onSelect = { picked = DashboardMath.withMonth(month, it + 1).toString() },
+                )
+                PickerPill(
+                    title = "Year",
+                    valueText = month.year.toString(),
+                    choices = yearChoices.map { it.toString() },
+                    selectedIndex = yearChoices.indexOf(month.year).coerceAtLeast(0),
+                    menuWidth = 132.dp,
+                    onSelect = { picked = DashboardMath.withYear(month, yearChoices[it]).toString() },
+                )
             }
-            TopCategoriesCard(topCategories, totals.spent)
-            if (topBudgets.isNotEmpty()) BudgetsCard(topBudgets, groupSnapshot, identity.userId, onBudgets)
+
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                SpendDonut(donut)
+                DonutStatus(donut)
+
+                SectionTitle("Top categories")
+                TopCategoriesList(topCategories, totals.spent, DashboardMath.monthName(month))
+
+                SectionTitle("Net Worth")
+                NetPanel(totals, vsLast)
+
+                SectionTitle("Plan ahead")
+                BudgetsPlanCard(usages, groupSnapshot, me, onEdit = onBudgets)
+                RecurringPlanCard(due, onEdit = onRecurring)
+                GoalsPlanCard(progress, onEdit = onGoals)
+
+                Footer(showChimu = celebrating == null)
+            }
         }
-        Text(
-            "Plan ahead",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 8.dp),
+    }
+
+    celebrating?.let { reached ->
+        GoalReachedSheet(
+            goalName = reached.goal.name,
+            onDone = finishCelebration,
+            onNewGoal = {
+                finishCelebration()
+                onGoals()
+            },
         )
-        HorizontalDivider()
-        ListRow("Budgets", onBudgets)
-        HorizontalDivider()
-        ListRow("Recurring", onRecurring)
-        HorizontalDivider()
-        ListRow("Goals", onGoals)
-        HorizontalDivider()
     }
 }
 
-/** A label over an amount, in a hairline-edged rounded box. */
+/** A subheading, left-aligned across the full width (Barlow, as the other screens' subheadings). */
 @Composable
-private fun StatTile(label: String, amount: Long, modifier: Modifier) {
+private fun SectionTitle(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).semantics { heading() },
+    )
+}
+
+/** "On track · 43% of your budget used", with the state in words and a little heavier. */
+@Composable
+private fun DonutStatus(model: com.chimu.DonutModel) {
+    val scheme = MaterialTheme.colorScheme
+    val text = DashboardMath.donutStatus(model)
+    val stateColor = when {
+        model.limit != null && model.spent > model.limit -> scheme.error
+        model.level == BudgetLevel.OVER -> scheme.error
+        model.level == BudgetLevel.WARN -> MaterialTheme.chimu.warning
+        else -> scheme.onSurface
+    }
+    val parts = text.split(" · ", limit = 2)
+    Text(
+        buildAnnotatedString {
+            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = stateColor)) { append(parts[0]) }
+            if (parts.size > 1) withStyle(SpanStyle(color = scheme.onSurfaceVariant)) { append(" · ${parts[1]}") }
+        },
+        fontSize = 16.sp,
+        lineHeight = 22.sp,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+/**
+ * The month's money in and out: income, spent, a dashed rule, and net. When there is something to compare with, one more
+ * line says how this month so far stands against the same days of last month. Signs and words carry the meaning, not colour.
+ */
+@Composable
+private fun NetPanel(totals: MonthTotals, vsLast: VsLastMonth?) {
+    val scheme = MaterialTheme.colorScheme
     Column(
-        modifier = modifier
-            .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), RoundedCornerShape(18.dp))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(MaterialTheme.chimu.detailWash)
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(Money.format(amount), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        AmountRow("Income", DashboardMath.incomeText(totals.income), 20.sp, FontWeight.Normal, scheme.onSurface)
+        AmountRow("Spent", DashboardMath.spentText(totals.spent), 20.sp, FontWeight.Normal, scheme.onSurfaceVariant)
+        DashedRule()
+        AmountRow("Net", DashboardMath.netText(totals.income, totals.spent), 24.sp, FontWeight.SemiBold, scheme.onSurface)
+        if (vsLast != null) VsLastMonthRow(vsLast)
+    }
+}
+
+@Composable
+private fun AmountRow(label: String, value: String, valueSize: androidx.compose.ui.unit.TextUnit, labelWeight: FontWeight, valueColor: Color) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
+        Text(
+            label,
+            fontSize = 16.sp,
+            fontWeight = labelWeight,
+            color = if (labelWeight == FontWeight.SemiBold) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(value, fontSize = valueSize, fontWeight = FontWeight.Bold, color = valueColor)
+    }
+}
+
+@Composable
+private fun DashedRule() {
+    Canvas(Modifier.fillMaxWidth().height(2.dp)) {
+        drawLine(
+            color = Color(0xFFC9CBD9),
+            start = Offset(0f, size.height / 2f),
+            end = Offset(size.width, size.height / 2f),
+            strokeWidth = 2.dp.toPx(),
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10.dp.toPx(), 8.dp.toPx())),
+        )
+    }
+}
+
+/** "Spent ₱1,312.40 less than Nov 1–3": a white pill with a small arrow that points the way the number went. */
+@Composable
+private fun VsLastMonthRow(vs: VsLastMonth) {
+    val (lead, change, tail) = DashboardMath.vsParts(vs)
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(scheme.surface)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .semantics(mergeDescendants = true) { contentDescription = DashboardMath.vsText(vs) },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        when {
+            vs.difference < 0 -> Icon(ChimuIcons.ChevronDown, null, tint = MaterialTheme.chimu.loss, modifier = Modifier.size(18.dp))
+            vs.difference > 0 -> Icon(ChimuIcons.ChevronUp, null, tint = MaterialTheme.chimu.loss, modifier = Modifier.size(18.dp))
+            else -> Spacer(Modifier.width(18.dp))
+        }
+        Text(
+            buildAnnotatedString {
+                append(lead)
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(change) }
+                withStyle(SpanStyle(color = scheme.onSurfaceVariant)) { append(tail) }
+            },
+            fontSize = 16.sp,
+            lineHeight = 22.sp,
+        )
+    }
+}
+
+/** The closing line, with Chimu peeking over a ledge above it. Chimu steps aside while the Goal reached sheet has its own. */
+@Composable
+private fun Footer(showChimu: Boolean) {
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (showChimu) ChimuPoseArt(ChimuPose.CaughtUp, Modifier.width(136.dp), description = "Chimu peeking over a ledge")
+        Text(
+            "You're all caught up!",
+            fontSize = 17.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 10.dp),
+        )
     }
 }

@@ -235,6 +235,7 @@ private fun MainShell(app: ChimuApp, identity: Identity) {
                             onBudgets = { nav.navigate(BUDGETS) },
                             onRecurring = { nav.navigate(RECURRING) },
                             onGoals = { nav.navigate(GOALS) },
+                            active = tabPager.currentPage == NavTab.DASHBOARD.ordinal,
                         )
                         NavTab.GROUP -> GroupScreen(
                             app,
