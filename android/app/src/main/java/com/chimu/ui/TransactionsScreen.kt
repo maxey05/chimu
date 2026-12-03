@@ -19,6 +19,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +36,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -56,14 +60,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -154,7 +163,26 @@ fun TransactionsScreen(app: ChimuApp, onOpen: (String) -> Unit) {
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    // Search field (v8): the hint just fades away while the field has focus, and a touch anywhere else ends typing.
+    val focusManager = LocalFocusManager.current
+    var searchFocused by remember { mutableStateOf(false) }
+    val hintAlpha by animateFloatAsState(if (searchFocused) 0f else 1f, tween(if (reduce) 0 else 150), label = "searchHint")
+    // Set by the field when a touch lands on it, read (and cleared) by the screen once the touch has gone past.
+    val touchedField = remember { BooleanArray(1) }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    // The last to see each touch, after the field and everything else has had it. It only watches (nothing is
+                    // consumed), so taps, scrolling and the pager's swipe work exactly as before.
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+                    if (!touchedField[0]) focusManager.clearFocus()
+                    touchedField[0] = false
+                }
+            },
+    ) {
         TopWash(Modifier.align(Alignment.TopStart))
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -163,7 +191,7 @@ fun TransactionsScreen(app: ChimuApp, onOpen: (String) -> Unit) {
             item {
                 Text(
                     "Transactions",
-                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, fontWeight = FontWeight.Medium),
+                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, fontWeight = FontWeight.SemiBold),
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp).fadeRise(rise[0]),
                 )
@@ -172,15 +200,27 @@ fun TransactionsScreen(app: ChimuApp, onOpen: (String) -> Unit) {
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
-                    label = { Text("Search merchant or note") },
+                    placeholder = { Text("Search merchant or note", modifier = Modifier.graphicsLayer { alpha = hintAlpha }) },
                     leadingIcon = { Icon(ChimuIcons.Search, contentDescription = null, modifier = Modifier.size(20.dp)) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
                     shape = RoundedCornerShape(16.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.surface,
                         unfocusedContainerColor = MaterialTheme.colorScheme.surface,
                     ),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp).fadeRise(rise[1]),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                        .fadeRise(rise[1])
+                        .onFocusChanged { searchFocused = it.isFocused }
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                touchedField[0] = true
+                            }
+                        },
                 )
             }
             item {
