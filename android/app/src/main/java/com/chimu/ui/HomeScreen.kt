@@ -31,6 +31,15 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -49,6 +58,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -145,12 +155,18 @@ fun HomeScreen(
             .take(3)
     }
 
-    var periodOrdinal by rememberSaveable { mutableStateOf(SpendPeriod.YEAR.ordinal) }
-    val period = SpendPeriod.entries[periodOrdinal]
-    val series = remember(txns, me, period, today) { ExpenditureSeries.build(txns, me, period, today) }
-    var picked by remember(period) { mutableStateOf<Int?>(null) }
-    val selected = picked?.takeIf { series.points.getOrNull(it)?.spent != null } ?: series.currentIndex
+    // Each period is one page of a small pager, so the Expenditures chart can be swiped between Week, Month, 6 Months and
+    // Year (v8). The pager is the one place that knows which period is showing; the tabs above the chart follow it.
+    val periodPager = rememberPagerState(initialPage = SpendPeriod.YEAR.ordinal, pageCount = { SpendPeriod.entries.size })
+    val allSeries = remember(txns, me, today) { SpendPeriod.entries.map { ExpenditureSeries.build(txns, me, it, today) } }
+    val series = allSeries[periodPager.currentPage]
+    // The point picked on each page (null = the current one). Picks on the pages left behind are dropped once a page settles.
+    val picks = remember { mutableStateListOf<Int?>(null, null, null, null) }
+    LaunchedEffect(periodPager.settledPage) {
+        for (i in picks.indices) if (i != periodPager.settledPage) picks[i] = null
+    }
     var showBars by rememberSaveable { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     // Hides the balance card's amounts. Kept across rotation and tab changes, not across app launches (v7).
     var balanceHidden by rememberSaveable { mutableStateOf(false) }
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -178,12 +194,11 @@ fun HomeScreen(
             launch { kotlinx.coroutines.delay(580); draw.animateTo(1f, tween(1250, easing = EaseOutCubic)) }
         }
     }
-    // Choosing another period, or switching back to the line, draws the line again. (Bars grow inside SpendChart.)
-    var lastKey by remember { mutableStateOf(period to showBars) }
-    LaunchedEffect(period, showBars) {
-        val key = period to showBars
-        if (key != lastKey) {
-            lastKey = key
+    // Switching back to the line draws it again. (Bars grow inside SpendChart. Another period slides in already drawn.)
+    var lastBars by remember { mutableStateOf(showBars) }
+    LaunchedEffect(showBars) {
+        if (showBars != lastBars) {
+            lastBars = showBars
             if (!reduce && !showBars) {
                 draw.snapTo(0f)
                 draw.animateTo(1f, tween(1250, easing = EaseOutCubic))
@@ -257,8 +272,28 @@ fun HomeScreen(
                     }
                     ChartToggle(showBars) { showBars = it }
                     }
-                    PeriodTabs(period) { periodOrdinal = it.ordinal }
-                    SpendChart(series, draw.value, selected, onSelect = { picked = it }, showBars = showBars)
+                    PeriodTabs(
+                        pager = periodPager,
+                        onSelect = { p ->
+                            scope.launch {
+                                if (reduce) periodPager.scrollToPage(p.ordinal)
+                                else periodPager.animateScrollToPage(p.ordinal, animationSpec = tween(420, easing = EaseOutExpo))
+                            }
+                        },
+                    )
+                    // Swipe the chart sideways to change period. A swipe that has run out of periods stops here and does not
+                    // carry on into the tab swipe; a swipe anywhere else on the screen still changes tab.
+                    // Year's labels stand on their side and need a taller row, so every page shares one label height that
+                    // grows as Year slides in. That keeps the card from jumping while the pager moves.
+                    val yearShare = (periodPager.currentPage + periodPager.currentPageOffsetFraction - (SpendPeriod.entries.size - 2)).coerceIn(0f, 1f)
+                    val labelBand = 24.dp + 22.dp * yearShare
+                    Box(Modifier.fillMaxWidth().nestedScroll(KeepSwipeInside)) {
+                        HorizontalPager(state = periodPager, beyondViewportPageCount = 1, key = { it }) { page ->
+                            val shown = allSeries[page]
+                            val selected = picks[page]?.takeIf { shown.points.getOrNull(it)?.spent != null } ?: shown.currentIndex
+                            SpendChart(shown, draw.value, selected, onSelect = { picks[page] = it }, showBars = showBars, labelBandOverride = labelBand)
+                        }
+                    }
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -433,7 +468,10 @@ private fun MenuRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label
             Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp).then(if (spin) Modifier.rotate(angle) else Modifier))
         },
         onClick = onClick,
-        modifier = Modifier.heightIn(min = 48.dp),
+        // Inset 6 dp and clipped, so the press shows as a rounded patch instead of a full-width square (v8). The content
+        // padding makes up the 6 dp, so the icons and labels stay where they were.
+        modifier = Modifier.padding(horizontal = 6.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp)),
+        contentPadding = PaddingValues(horizontal = 6.dp),
     )
 }
 
@@ -465,7 +503,7 @@ private fun ChartToggle(showBars: Boolean, onChange: (Boolean) -> Unit) {
 @Composable
 private fun ToggleButton(icon: androidx.compose.ui.graphics.vector.ImageVector, name: String, selected: Boolean, onClick: () -> Unit) {
     Box(
-        Modifier.size(44.dp).selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
+        Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -500,15 +538,17 @@ private fun BalanceCard(
             .padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        Column {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        // The arrow and the eye share one column on the right (v8): the eye stays put when the amount changes width, and
+        // the two circles are kept about 13 dp apart.
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Total balance", fontSize = 16.sp, color = ink)
                 // The arrow slides out the way it points (up and right), then returns from the lower left.
+                // A 48 dp touch target around the 44 dp disc, like the eye below it.
                 Box(
                     Modifier
-                        .size(52.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.onBackground)
                         .clickable(role = Role.Button) {
                             scope.launch {
                                 if (reduceMotion) {
@@ -523,28 +563,36 @@ private fun BalanceCard(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        ChimuIcons.ArrowUpRight,
-                        contentDescription = "View balance details",
-                        tint = MaterialTheme.colorScheme.background,
-                        modifier = Modifier
-                            .size(22.dp)
-                            .graphicsLayer {
-                                translationX = shift.value * 16.dp.toPx()
-                                translationY = -shift.value * 16.dp.toPx()
-                                alpha = 1f - abs(shift.value) * 0.9f
-                            },
-                    )
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.onBackground),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            ChimuIcons.ArrowUpRight,
+                            contentDescription = "View balance details",
+                            tint = MaterialTheme.colorScheme.background,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .graphicsLayer {
+                                    translationX = shift.value * 16.dp.toPx()
+                                    translationY = -shift.value * 16.dp.toPx()
+                                    alpha = 1f - abs(shift.value) * 0.9f
+                                },
+                        )
+                    }
                 }
             }
-            // The hide button sits right beside the money it hides. Hidden, the amount is asterisks and says so out loud.
-            Row(Modifier.fillMaxWidth().offset(y = (-6).dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            // The hide button sits at the right end of the amount row, under the arrow. Hidden, the amount is asterisks and says so out loud.
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     if (hidden) MASKED_MONEY else Money.format(balance),
                     fontSize = 36.sp,
                     fontWeight = FontWeight.Bold,
                     color = ink,
-                    modifier = Modifier.weight(1f, fill = false).semantics { if (hidden) contentDescription = "Balance hidden" },
+                    modifier = Modifier.weight(1f).semantics { if (hidden) contentDescription = "Balance hidden" },
                 )
                 HideBalanceButton(hidden, ink, onToggleHidden)
             }
@@ -613,9 +661,13 @@ private fun GlassPanel(label: String, amountText: String, amountColor: Color, mo
     }
 }
 
-/** Week, Month, 6 Months, Year: a track with a white pill that slides to the chosen one. */
+/**
+ * Week, Month, 6 Months, Year: a track with a white pill that follows the chart pager, so it slides with a swipe on the
+ * chart as well as with a tap on a tab.
+ */
 @Composable
-private fun PeriodTabs(selected: SpendPeriod, onSelect: (SpendPeriod) -> Unit) {
+private fun PeriodTabs(pager: PagerState, onSelect: (SpendPeriod) -> Unit) {
+    val selected = SpendPeriod.entries[pager.currentPage]
     val primary = MaterialTheme.colorScheme.primary
     BoxWithConstraints(
         Modifier
@@ -625,7 +677,7 @@ private fun PeriodTabs(selected: SpendPeriod, onSelect: (SpendPeriod) -> Unit) {
             .padding(4.dp),
     ) {
         val slot = maxWidth / SpendPeriod.entries.size
-        val x by animateDpAsState(slot * selected.ordinal, tween(360, easing = EaseOutExpo), label = "pill")
+        val x = slot * (pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, (SpendPeriod.entries.size - 1).toFloat())
         Box(
             Modifier
                 .offset(x = x)
@@ -641,6 +693,7 @@ private fun PeriodTabs(selected: SpendPeriod, onSelect: (SpendPeriod) -> Unit) {
                     Modifier
                         .weight(1f)
                         .height(48.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .selectable(selected = p == selected, role = Role.Tab, onClick = { onSelect(p) }),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -655,4 +708,13 @@ private fun PeriodTabs(selected: SpendPeriod, onSelect: (SpendPeriod) -> Unit) {
             }
         }
     }
+}
+
+/**
+ * Sits between the chart's pager and the tab pager around it. When a sideways swipe on the chart has no period left to go
+ * to, this takes what is left, so it does not carry on into the tab swipe (v8).
+ */
+private val KeepSwipeInside = object : NestedScrollConnection {
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset = Offset(available.x, 0f)
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity = Velocity(available.x, 0f)
 }

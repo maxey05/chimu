@@ -11,7 +11,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -55,6 +55,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -115,7 +116,11 @@ private fun chartSummary(series: SpendSeries): String =
  * The Home Expenditures chart, as a line or as bars ([showBars]). The line is periwinkle over a lavender fade:
  * [progress] (0 to 1) is how much of it is drawn; the dot leads the line while it draws, then rests on the
  * [selected] point. The bars grow up one after another from the baseline; the selected bar is periwinkle and the
- * others lavender. Either way: tap or drag to pick a point.
+ * others lavender. Either way: tap to pick a point, or touch and hold and then drag to scrub along the chart. (A plain
+ * sideways swipe is left to the pager around the chart, which changes the period; v8.)
+ *
+ * [labelBandOverride] fixes the height of the label row beneath the chart. The Home pager passes one shared value to every
+ * page, so pages with taller labels (Year) do not make the pager jump in height while it slides.
  */
 @Composable
 fun SpendChart(
@@ -125,6 +130,7 @@ fun SpendChart(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
     showBars: Boolean = false,
+    labelBandOverride: Dp? = null,
 ) {
     val density = LocalDensity.current
     val colors = MaterialTheme.chimu
@@ -133,7 +139,8 @@ fun SpendChart(
     val surface = MaterialTheme.colorScheme.surface
     val n = series.points.size
     val vertical = series.period == SpendPeriod.YEAR
-    val labelBand by animateDpAsState(if (vertical) 46.dp else 24.dp, tween(320, easing = EaseOutExpo), label = "labelBand")
+    val settledBand by animateDpAsState(if (vertical) 46.dp else 24.dp, tween(320, easing = EaseOutExpo), label = "labelBand")
+    val labelBand = labelBandOverride ?: settledBand
     val ready = progress >= 0.999f
     // Bars: each one starts 45 ms after the one before and grows for 360 ms.
     val reduce = rememberReduceMotion()
@@ -187,7 +194,7 @@ fun SpendChart(
             fun barHeight(i: Int): Float = ((series.points[i].spent ?: 0L).toFloat() / maxSpent) * barArea
             val anchor = if (showBars) Offset((selected + 0.5f) * slotPx, baseY - barHeight(selected.coerceIn(0, n - 1))) else dot
 
-            // Tap or drag anywhere on the chart to pick the nearest point that has data.
+            // Tap, or touch and hold and drag, anywhere on the chart to pick the nearest point that has data.
             fun pick(x: Float) {
                 if (!interactive) return
                 val i = (x / (widthPx / n)).toInt().coerceIn(0, n - 1)
@@ -199,7 +206,15 @@ fun SpendChart(
                     .fillMaxWidth()
                     .height(CHART_HEIGHT)
                     .pointerInput(series, interactive) { detectTapGestures { pick(it.x) } }
-                    .pointerInput(series, interactive) { detectHorizontalDragGestures { change, _ -> pick(change.position.x) } },
+                    .pointerInput(series, interactive) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { pick(it.x) },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                pick(change.position.x)
+                            },
+                        )
+                    },
             ) {
                 if (showBars) {
                     val barW = min(slotPx * 0.5f, 28.dp.toPx())
