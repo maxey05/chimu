@@ -4,6 +4,9 @@ import kotlin.math.abs
 
 /**
  * The rules for swiping between the four tabs (v6 design), kept as plain numbers so they can be unit tested.
+ *
+ * No longer used by the app since v8: the four tabs are now the pages of one pager in [ChimuRoot], which does the dragging,
+ * snapping and flicking itself. Kept, with SwipeNavTest, until the owner decides to delete both.
  * Distances are in dp; a drag to the left is negative and goes to the next tab, a drag to the right goes back.
  */
 object SwipeNav {

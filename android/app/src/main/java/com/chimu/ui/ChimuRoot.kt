@@ -1,14 +1,14 @@
 package com.chimu.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,16 +19,11 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
@@ -38,7 +33,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavBackStackEntry
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -61,12 +55,10 @@ import com.chimu.SampleData
 const val NEW_ID = "new"
 
 private const val HOME = "home"
-private const val TRANSACTIONS = "transactions"
 private const val GROUP = "group"
 private const val GROUP_CREATE = "group_create"
 private const val GROUP_JOIN = "group_join"
 private const val GROUP_TXN = "group_txn"
-private const val DASHBOARD = "dashboard"
 private const val PROFILE = "profile"
 private const val WALLETS = "wallets"
 private const val BUDGETS = "budgets"
@@ -83,19 +75,16 @@ private const val GOAL_ADD = "goal_add"
 
 private val EaseOutExpo = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
-/** The route each tab lives at. */
-private fun NavTab.routeName(): String = when (this) {
-    NavTab.HOME -> HOME
-    NavTab.TRANSACTIONS -> TRANSACTIONS
-    NavTab.DASHBOARD -> DASHBOARD
-    NavTab.GROUP -> GROUP
-}
-
-private val TAB_ROUTES = setOf(HOME, TRANSACTIONS, DASHBOARD, GROUP)
+/**
+ * The four tabs are not four routes any more. They are the pages of one pager that lives at [HOME] (v8), so a swipe
+ * moves the whole screen as one strip and the next tab is already there under the finger. Forms and the other
+ * screens are still routes of their own and open over it.
+ */
+private val TAB_ROUTES = setOf(HOME)
 
 /**
- * A tab's destination. Moving between two tabs has no built-in fade, because [MainShell] slides the screen itself (a swipe
- * or a tap on the bar). Opening or leaving a form still uses the normal transitions.
+ * The tabs' destination. Moving between tabs has no route change at all (the pager slides), and opening or leaving a form
+ * still uses the normal transitions.
  */
 private fun NavGraphBuilder.tab(route: String, content: @Composable (NavBackStackEntry) -> Unit) {
     composable(
@@ -165,13 +154,10 @@ private fun MainShell(app: ChimuApp, identity: Identity) {
 
     val nav = rememberNavController()
     val route = nav.currentBackStackEntryAsState().value?.destination?.route
-    val selectedTab = when (route) {
-        HOME -> NavTab.HOME
-        TRANSACTIONS -> NavTab.TRANSACTIONS
-        DASHBOARD -> NavTab.DASHBOARD
-        GROUP -> NavTab.GROUP
-        else -> null
-    }
+    // The tabs are the pages of one pager (v8). It is kept here, above the NavHost, so it remembers which tab was open
+    // while a form or another screen is on top.
+    val tabPager = rememberPagerState(initialPage = NavTab.HOME.ordinal, pageCount = { NavTab.entries.size })
+    val selectedTab = if (route == HOME) NavTab.entries[tabPager.currentPage] else null
     val onTab = selectedTab != null
 
     // The + button's two jobs. The scanner lives here (not on Home) so it works from every tab.
@@ -187,39 +173,22 @@ private fun MainShell(app: ChimuApp, identity: Identity) {
     val sync by app.sync.status.collectAsState()
     val attention = inbox.size + if (sync.error != null) 1 else 0
 
-    // Changing tab, by a tap on the bar or a swipe (v5 design; four tabs since v6). `shift` is how far the screen is drawn from where it rests, in px.
-    // A swipe follows the finger; letting go past 72 dp (or with a flick) slides the screen out, opens the next tab and
-    // slides that in from the other side. A tap does the slide-in only. With Android's animations off it just switches.
+    // Changing tab, by a tap on the bar or the Home "See all" link, slides the pager there. A swipe is the pager's own
+    // drag: the screens move together with the finger, and letting go snaps to the nearest tab (never skipping one).
+    // With Android's animations off it just switches. Back from any other tab goes to Home, as it always did.
     val reduceMotion = rememberReduceMotion()
-    val uiDensity = LocalDensity.current
     val scope = rememberCoroutineScope()
-    var shift by remember { mutableFloatStateOf(0f) }
-    var switching by remember { mutableStateOf(false) }
-
-    fun slideTo(tab: NavTab, swiped: Boolean) {
-        val from = selectedTab ?: return
-        if (tab == from || switching) return
-        val step = if (tab.ordinal > from.ordinal) 1 else -1
+    fun goToTab(tab: NavTab) {
         scope.launch {
-            switching = true
-            try {
-                if (reduceMotion) {
-                    nav.goToTab(tab.routeName())
-                    return@launch
-                }
-                if (swiped) {
-                    val out = -step * with(uiDensity) { 150.dp.toPx() }
-                    animate(shift, out, animationSpec = tween(200, easing = FastOutLinearInEasing)) { v, _ -> shift = v }
-                }
-                nav.goToTab(tab.routeName())
-                shift = step * with(uiDensity) { (if (swiped) 110.dp else 36.dp).toPx() }
-                animate(shift, 0f, animationSpec = tween(if (swiped) 460 else 420, easing = EaseOutExpo)) { v, _ -> shift = v }
-            } finally {
-                shift = 0f
-                switching = false
+            if (reduceMotion) {
+                tabPager.scrollToPage(tab.ordinal)
+            } else {
+                val steps = abs(tab.ordinal - tabPager.currentPage)
+                tabPager.animateScrollToPage(tab.ordinal, animationSpec = tween(300 + 120 * steps, easing = EaseOutExpo))
             }
         }
     }
+    BackHandler(enabled = onTab && tabPager.currentPage != NavTab.HOME.ordinal) { goToTab(NavTab.HOME) }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbars, modifier = Modifier.padding(bottom = if (onTab) NavInset - 24.dp else 0.dp)) },
@@ -229,84 +198,53 @@ private fun MainShell(app: ChimuApp, identity: Identity) {
         // the status bar, so the two meet with no seam. Other screens keep a white top; it fades between the two (v7).
         val washTop = MaterialTheme.chimu.topWash[0]
         val statusStrip by animateColorAsState(
-            targetValue = if (selectedTab == NavTab.HOME || selectedTab == NavTab.TRANSACTIONS) washTop else Color.White,
+            targetValue = if (selectedTab == NavTab.HOME || selectedTab == NavTab.TRANSACTIONS || selectedTab == NavTab.DASHBOARD) washTop else Color.White,
             animationSpec = tween(if (reduceMotion) 0 else 300),
             label = "statusStrip",
         )
         Box(Modifier.fillMaxWidth().height(padding.calculateTopPadding()).background(statusStrip))
         Box(Modifier.fillMaxSize().padding(padding)) {
-        // The outer box stays put and watches for swipes; only the inner one moves, so the drag is measured against a fixed frame.
-        Box(
-            Modifier
-                .fillMaxSize()
-                .pointerInput(selectedTab, switching) {
-                    val tab = selectedTab ?: return@pointerInput
-                    if (switching) return@pointerInput
-                    val scale = density // px per dp, from the PointerInputScope
-                    var total = 0f
-                    val tracker = VelocityTracker()
-                    detectHorizontalDragGestures(
-                        onDragStart = {
-                            total = 0f
-                            tracker.resetTracking()
-                        },
-                        onDragCancel = {
-                            scope.launch { animate(shift, 0f, animationSpec = tween(380, easing = EaseOutExpo)) { v, _ -> shift = v } }
-                        },
-                        onDragEnd = {
-                            val target = SwipeNav.target(tab, total / scale, tracker.calculateVelocity().x / scale)
-                            if (target != null) {
-                                slideTo(target, swiped = true)
-                            } else {
-                                scope.launch { animate(shift, 0f, animationSpec = tween(380, easing = EaseOutExpo)) { v, _ -> shift = v } }
-                            }
-                        },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            tracker.addPosition(change.uptimeMillis, change.position)
-                            total += dragAmount
-                            shift = SwipeNav.shown(tab, total / scale) * scale
-                        },
-                    )
-                },
-        ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    translationX = shift
-                    alpha = 1f - (abs(shift) / (170.dp.toPx())).coerceIn(0f, 1f)
-                },
-        ) {
         CompositionLocalProvider(LocalNavInset provides (if (onTab) NavInset else 0.dp)) {
         NavHost(nav, startDestination = HOME) {
             tab(HOME) {
-                HomeScreen(
-                    app,
-                    identity,
-                    attention = attention,
-                    onBalanceDetails = { nav.navigate(WALLETS) },
-                    onProfile = { nav.navigate(PROFILE) },
-                    onInbox = { nav.navigate(INBOX) },
-                    onAutoLog = { nav.navigate(AUTO_LOG) },
-                    onSeeAll = { nav.goToTab(TRANSACTIONS) },
-                    onOpenTxn = { id -> nav.navigate("$TXN_FORM/$id") },
-                )
-            }
-            tab(TRANSACTIONS) {
-                TransactionsScreen(
-                    app,
-                    onOpen = { id -> nav.navigate("$TXN_FORM/$id") },
-                )
-            }
-            tab(GROUP) {
-                GroupScreen(
-                    app,
-                    onCreate = { nav.navigate(GROUP_CREATE) },
-                    onJoin = { nav.navigate(GROUP_JOIN) },
-                    onOpenOwn = { id -> nav.navigate("$TXN_FORM/$id") },
-                    onOpenShared = { id -> nav.navigate("$GROUP_TXN/$id") },
-                )
+                HorizontalPager(
+                    state = tabPager,
+                    modifier = Modifier.fillMaxSize(),
+                    beyondViewportPageCount = 1, // the next tab is ready before it is swiped to
+                    key = { it },
+                ) { page ->
+                    when (NavTab.entries[page]) {
+                        NavTab.HOME -> HomeScreen(
+                            app,
+                            identity,
+                            attention = attention,
+                            onBalanceDetails = { nav.navigate(WALLETS) },
+                            onProfile = { nav.navigate(PROFILE) },
+                            onInbox = { nav.navigate(INBOX) },
+                            onAutoLog = { nav.navigate(AUTO_LOG) },
+                            onSeeAll = { goToTab(NavTab.TRANSACTIONS) },
+                            onOpenTxn = { id -> nav.navigate("$TXN_FORM/$id") },
+                        )
+                        NavTab.TRANSACTIONS -> TransactionsScreen(
+                            app,
+                            onOpen = { id -> nav.navigate("$TXN_FORM/$id") },
+                        )
+                        NavTab.DASHBOARD -> DashboardScreen(
+                            app,
+                            identity,
+                            onBudgets = { nav.navigate(BUDGETS) },
+                            onRecurring = { nav.navigate(RECURRING) },
+                            onGoals = { nav.navigate(GOALS) },
+                        )
+                        NavTab.GROUP -> GroupScreen(
+                            app,
+                            onCreate = { nav.navigate(GROUP_CREATE) },
+                            onJoin = { nav.navigate(GROUP_JOIN) },
+                            onOpenOwn = { id -> nav.navigate("$TXN_FORM/$id") },
+                            onOpenShared = { id -> nav.navigate("$GROUP_TXN/$id") },
+                        )
+                    }
+                }
             }
             composable(GROUP_CREATE) { CreateGroupScreen(app, onClose = { nav.popBackStack() }) }
             composable(GROUP_JOIN) { JoinGroupScreen(app, onClose = { nav.popBackStack() }) }
@@ -315,15 +253,6 @@ private fun MainShell(app: ChimuApp, identity: Identity) {
                 arguments = listOf(navArgument("id") { type = NavType.StringType }),
             ) { entry ->
                 GroupTxnScreen(app, entry.arguments?.getString("id") ?: "", onClose = { nav.popBackStack() })
-            }
-            tab(DASHBOARD) {
-                DashboardScreen(
-                    app,
-                    identity,
-                    onBudgets = { nav.navigate(BUDGETS) },
-                    onRecurring = { nav.navigate(RECURRING) },
-                    onGoals = { nav.navigate(GOALS) },
-                )
             }
             // Profile is not a tab: it opens from Home's account menu, slides in like any other screen and has a back arrow.
             composable(PROFILE) {
@@ -416,13 +345,11 @@ private fun MainShell(app: ChimuApp, identity: Identity) {
             }
         }
         }
-        }   // the moving box
-        }   // the swipe-watching box
         if (onTab) {
             FloatingNav(
                 selected = selectedTab,
                 attention = attention,
-                onSelect = { tab -> slideTo(tab, swiped = false) },
+                onSelect = { tab -> goToTab(tab) },
                 onAdd = { showAdd = true },
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
@@ -435,14 +362,5 @@ private fun MainShell(app: ChimuApp, identity: Identity) {
             )
         }
         }
-    }
-}
-
-/** Switch tabs without stacking copies, and remember each tab's scroll position. */
-private fun NavHostController.goToTab(route: String) {
-    navigate(route) {
-        popUpTo(graph.findStartDestination().id) { saveState = true }
-        launchSingleTop = true
-        restoreState = true
     }
 }
