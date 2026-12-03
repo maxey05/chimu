@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -82,8 +83,19 @@ fun InboxScreen(app: ChimuApp, onBack: () -> Unit, onOpen: (String) -> Unit, onA
 
             if (inboxItems.isEmpty()) {
                 item {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Nothing to check. New payments from the apps and senders you choose show up here.", style = MaterialTheme.typography.bodyLarge)
+                    Column(
+                        Modifier.fillMaxWidth().padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        // Chimu peeking into the empty tray (DESIGN.md, Mascot: "Caught up").
+                        ChimuPoseArt(ChimuPose.CaughtUp, Modifier.width(200.dp))
+                        Text("All caught up", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "Nothing to check. New payments from the apps and senders you choose show up here.",
+                            style = MaterialTheme.typography.bodyLarge,
+                            textAlign = TextAlign.Center,
+                        )
                         OutlinedButton(onClick = onAutoLog, modifier = Modifier.fillMaxWidth().heightIn(min = MinTouchHeight)) {
                             Text("Choose apps and senders")
                         }
