@@ -57,6 +57,7 @@ object ChimuIcons {
     val ArrowUpRight: ImageVector by lazy { stroked("arrow_up_right", 2.2f, "M7 17L17 7M9 7h8v8") }
     val ChevronUp: ImageVector by lazy { stroked("chevron_up", 2.8f, "M6 15l6-6 6 6") }
     val ChevronDown: ImageVector by lazy { stroked("chevron_down", 2.8f, "M6 9l6 6 6-6") }
+    val ArrowDown: ImageVector by lazy { stroked("arrow_down", 2.4f, "M12 5v14M6 13l6 6 6-6") }
     val Check: ImageVector by lazy { stroked("check", 2.6f, "M5 12.5l4.5 4.5L19 7.5") }
     val Camera: ImageVector by lazy {
         stroked("camera", 2f, "M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z", "M15.5 13a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0")
