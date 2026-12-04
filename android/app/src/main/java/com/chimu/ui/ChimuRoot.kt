@@ -56,8 +56,9 @@ const val NEW_ID = "new"
 
 private const val HOME = "home"
 private const val GROUP = "group"
-private const val GROUP_CREATE = "group_create"
-private const val GROUP_JOIN = "group_join"
+private const val GROUP_ADD = "group_add"
+private const val GROUP_OPTIONS = "group_options"
+private const val GROUP_FEED = "group_feed"
 private const val GROUP_TXN = "group_txn"
 private const val PROFILE = "profile"
 private const val WALLETS = "wallets"
@@ -239,16 +240,38 @@ private fun MainShell(app: ChimuApp, identity: Identity) {
                         )
                         NavTab.GROUP -> GroupScreen(
                             app,
-                            onCreate = { nav.navigate(GROUP_CREATE) },
-                            onJoin = { nav.navigate(GROUP_JOIN) },
-                            onOpenOwn = { id -> nav.navigate("$TXN_FORM/$id") },
-                            onOpenShared = { id -> nav.navigate("$GROUP_TXN/$id") },
+                            onAdd = { mode -> nav.navigate("$GROUP_ADD/${mode.name}") },
+                            onOpenGroup = { id -> nav.navigate("$GROUP_OPTIONS/$id") },
                         )
                     }
                 }
             }
-            composable(GROUP_CREATE) { CreateGroupScreen(app, onClose = { nav.popBackStack() }) }
-            composable(GROUP_JOIN) { JoinGroupScreen(app, onClose = { nav.popBackStack() }) }
+            composable(
+                route = "$GROUP_ADD/{mode}",
+                arguments = listOf(navArgument("mode") { type = NavType.StringType }),
+            ) { entry ->
+                val mode = AddGroupMode.values().firstOrNull { it.name == entry.arguments?.getString("mode") } ?: AddGroupMode.Join
+                AddGroupScreen(app, mode, onClose = { nav.popBackStack() })
+            }
+            composable(
+                route = "$GROUP_OPTIONS/{id}",
+                arguments = listOf(navArgument("id") { type = NavType.StringType }),
+            ) { entry ->
+                val id = entry.arguments?.getString("id") ?: ""
+                GroupOptionsScreen(app, id, onBack = { nav.popBackStack() }, onOpenFeed = { nav.navigate("$GROUP_FEED/$id") })
+            }
+            composable(
+                route = "$GROUP_FEED/{id}",
+                arguments = listOf(navArgument("id") { type = NavType.StringType }),
+            ) { entry ->
+                GroupFeedScreen(
+                    app,
+                    entry.arguments?.getString("id") ?: "",
+                    onBack = { nav.popBackStack() },
+                    onOpenOwn = { txnId -> nav.navigate("$TXN_FORM/$txnId") },
+                    onOpenShared = { txnId -> nav.navigate("$GROUP_TXN/$txnId") },
+                )
+            }
             composable(
                 route = "$GROUP_TXN/{id}",
                 arguments = listOf(navArgument("id") { type = NavType.StringType }),
