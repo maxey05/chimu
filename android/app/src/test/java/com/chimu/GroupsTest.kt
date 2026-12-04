@@ -102,6 +102,11 @@ class GroupsTest {
     }
 
     @Test
+    fun theLargeCodeHasADashBetweenItsHalves() {
+        assertEquals("K7M\u20134QX", GroupText.codeWithDash("K7M4QX"))
+    }
+
+    @Test
     fun theCodeIsShownInTwoHalves() {
         assertEquals("K7M 4QX", GroupText.codeForDisplay("K7M4QX"))
     }
@@ -317,5 +322,61 @@ class GroupsTest {
     @Test
     fun theSqlForTheCacheHidesDeletedRowsAndInboxItems() {
         assertEquals("deleted = 0 AND status <> 'inbox'", GroupSql.CACHED_TXNS_WHERE)
+    }
+
+    // --- v11: the Groups list, the group card and the badge letters ---
+
+    @Test
+    fun ordered_putsTheChosenGroupFirst_andKeepsTheRestInOrder() {
+        val groups = listOf(family, office, others)
+        assertEquals(listOf("g2", "g1", "g3"), GroupRules.ordered(groups, "g2").map { it.id })
+        assertEquals(listOf("g3", "g1", "g2"), GroupRules.ordered(groups, "g3").map { it.id })
+    }
+
+    @Test
+    fun ordered_ignoresAnIdThatIsNotOneOfTheUsersGroups_andNull() {
+        val groups = listOf(family, office)
+        assertEquals(groups, GroupRules.ordered(groups, "g-gone"))
+        assertEquals(groups, GroupRules.ordered(groups, null))
+        assertEquals(emptyList<Group>(), GroupRules.ordered(emptyList(), "g1"))
+    }
+
+    @Test
+    fun theCardTotal_isWhatEveryMemberSpentThisMonth_andNothingElse() {
+        val all = listOf(
+            txn("a1", ana, 12_000), txn("a2", ana, 3_000, date = "2026-10-31"), // last month
+            txn("a3", ana, 500_000, type = TxnType.INCOME, category = "salary"), // income is not spent
+            txn("a4", ana, 70_000, type = TxnType.TRANSFER, category = null), // transfers are neither
+            txn("a5", ana, 9_000, deleted = true), txn("a6", ana, 8_000, status = "inbox"),
+            txn("m1", me, 100_000), txn("b1", ben, 5_000),
+        )
+        val members = snapshot().membersOf("g2") // Ana, Ben, Matt
+        assertEquals(12_000L + 100_000L + 5_000L, GroupCardMath.spentThisMonth(all, members, "2026-11"))
+        // Someone who is not in the group does not count.
+        assertEquals(12_000L, GroupCardMath.spentThisMonth(all, members.filter { it.userId == ana }, "2026-11"))
+        assertEquals(0L, GroupCardMath.spentThisMonth(all, emptyList(), "2026-11"))
+    }
+
+    @Test
+    fun badgeLetters_areTheFirstLetterUpperCased_andAQuestionMarkForNoName() {
+        assertEquals("F", GroupText.initial("family"))
+        assertEquals("R", GroupText.initial("  Reyes Family"))
+        assertEquals("M", GroupText.initial("Matt (you)"))
+        assertEquals("?", GroupText.initial(""))
+        assertEquals("?", GroupText.initial(GroupText.UNNAMED))
+        // A letter outside the basic range is one character, not half of one.
+        assertEquals("\uD83D\uDC26", GroupText.initial("\uD83D\uDC26 birds"))
+    }
+
+    @Test
+    fun memberCounts_sayOneMemberOrManyMembers() {
+        assertEquals("1 member", GroupText.memberCount(1))
+        assertEquals("3 members", GroupText.memberCount(3))
+    }
+
+    @Test
+    fun theRoleIsOwnerOrMember() {
+        assertEquals("Owner", GroupText.roleLabel("owner"))
+        assertEquals("Member", GroupText.roleLabel("member"))
     }
 }

@@ -103,6 +103,15 @@ object GroupRules {
     fun pick(selectedId: String?, groups: List<Group>): Group? =
         groups.firstOrNull { it.id == selectedId } ?: groups.firstOrNull()
 
+    /**
+     * The order the Groups list shows: the group the user chose to show first (if it is still one of theirs), then the
+     * rest in the order given. [firstId] is a local choice and is never sent to the server.
+     */
+    fun ordered(groups: List<Group>, firstId: String?): List<Group> {
+        val first = groups.firstOrNull { it.id == firstId } ?: return groups
+        return listOf(first) + groups.filter { it.id != first.id }
+    }
+
     /** The people in [groupId]: the person who started it first, then the others by name. */
     fun members(snapshot: GroupSnapshot, groupId: String): List<GroupMember> =
         snapshot.memberships
@@ -150,6 +159,13 @@ object GroupLedger {
     }
 }
 
+/** What a group card shows as one number. */
+object GroupCardMath {
+    /** Everything the group's members spent in [month] (`YYYY-MM`): the sum of each member's spent. Income and transfers are not in it. */
+    fun spentThisMonth(txns: List<Txn>, members: List<GroupMember>, month: String): Long =
+        GroupLedger.memberTotals(txns, members, month).sumOf { it.totals.spent }
+}
+
 /** The words the Group screens use. */
 object GroupText {
     /** RULES 23 and RFC-006: the join screen must say exactly this. */
@@ -164,25 +180,41 @@ object GroupText {
 
     const val SERVER_NO = "The server couldn't do that. Try again in a moment."
 
+    /** What a member with no display name is called. */
+    const val UNNAMED = "A group member"
+
+    /** "1 member", "3 members". */
+    fun memberCount(n: Int): String = if (n == 1) "1 member" else "$n members"
+
+    /** The letter in a person's or group's round badge: its first letter, upper case, or "?" when there is no name to take it from. */
+    fun initial(label: String): String {
+        val clean = label.trim()
+        if (clean.isEmpty() || clean == UNNAMED) return "?"
+        return String(Character.toChars(clean.codePointAt(0))).uppercase()
+    }
+
     /** A person's name as listed: their display name, `(you)` after your own, and a plain word when no name is known. */
     fun personLabel(name: String?, isMe: Boolean): String {
         val clean = name?.trim().orEmpty()
         return when {
             isMe && clean.isEmpty() -> "You"
             isMe -> "$clean (you)"
-            clean.isEmpty() -> "A group member"
+            clean.isEmpty() -> UNNAMED
             else -> clean
         }
     }
 
-    fun roleLabel(role: String): String = if (role == "owner") "Started this group" else "Member"
+    fun roleLabel(role: String): String = if (role == "owner") "Owner" else "Member"
 
     /** `K7M4QX` -> `K7M 4QX`, easier to read out loud. */
     fun codeForDisplay(code: String): String = code.chunked(3).joinToString(" ")
 
+    /** `K7M4QX` -> `K7M–4QX` (an en dash): how the invite code is drawn large on the options screen. */
+    fun codeWithDash(code: String): String = code.take(3) + "\u2013" + code.drop(3)
+
     /** The text the share sheet sends. It repeats the sharing notice so nobody joins unaware. */
     fun shareMessage(group: Group): String =
-        "Join \"${group.name}\" on Chimu with the invite code ${group.inviteCode}. " +
+        "Join \"${group.name}\" on chimu with the invite code ${group.inviteCode}. " +
             "Everyone in the group sees everything each member logs, including income."
 
     /** The line under the Group heading: the lists come from what this phone saved, and when that was. [lastSynced] is [SyncText.lastSynced]'s answer. */
