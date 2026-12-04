@@ -136,14 +136,33 @@ private fun ColumnScope.Reveal(visible: Boolean, content: @Composable ColumnScop
     }
 }
 
+/** The one sentence a card shows when it has nothing in it: "No goals yet". The pencil in the card's title adds the first. */
+@Composable
+private fun EmptyLine(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+    )
+}
+
 // ------------------------------------------------------------------------------------------------ Budgets
 
 /**
- * Budgets: the three fullest, each with its state in words ("80% · Close to the limit"). When there are more than three,
- * an arrow under the last row opens the rest. The pencil opens the Budgets screen.
+ * Budgets: the three fullest, each a bold name, its percent, a bar and "₱spent of ₱limit". No state words here (v10): the
+ * bar's colour shows how full it is, and the Budgets screen and a screen reader still say it in words. When there are more
+ * than three, an arrow under the last row opens the rest. The pencil opens the Budgets screen. The bars grow in once [play].
  */
 @Composable
-fun BudgetsPlanCard(usages: List<BudgetUsage>, snapshot: GroupSnapshot, me: String, onEdit: () -> Unit, modifier: Modifier = Modifier) {
+fun BudgetsPlanCard(
+    usages: List<BudgetUsage>,
+    snapshot: GroupSnapshot,
+    me: String,
+    onEdit: () -> Unit,
+    modifier: Modifier = Modifier,
+    play: Boolean = true,
+) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val head = DashboardMath.shownRows(usages, expanded = false)
     val tail = usages.drop(head.size)
@@ -151,20 +170,16 @@ fun BudgetsPlanCard(usages: List<BudgetUsage>, snapshot: GroupSnapshot, me: Stri
 
     PlanCard("Budgets", "Edit budgets", onEdit, bottomPadding = if (more) 4.dp else 18.dp, modifier = modifier) {
         if (usages.isEmpty()) {
-            Text(
-                "No budgets yet. Use the pencil to add one.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
-            )
+            EmptyLine(DashboardMath.NO_BUDGETS)
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                head.forEach { PlanBudgetRow(it, snapshot, me) }
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                head.forEachIndexed { i, usage -> PlanBudgetRow(usage, snapshot, me, BarReveal(play, 420 + 90 * i)) }
             }
             if (more) {
                 Reveal(expanded) {
-                    Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        tail.forEach { PlanBudgetRow(it, snapshot, me) }
+                    Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        // Rows past the third are composed when the arrow opens them, so their bars grow straight away.
+                        tail.forEach { PlanBudgetRow(it, snapshot, me, BarReveal(true, 120)) }
                     }
                 }
                 ExpandArrow(expanded, DashboardMath.toggleLabel("budgets", usages.size, expanded)) { expanded = !expanded }
@@ -174,10 +189,10 @@ fun BudgetsPlanCard(usages: List<BudgetUsage>, snapshot: GroupSnapshot, me: Stri
 }
 
 @Composable
-private fun PlanBudgetRow(usage: BudgetUsage, snapshot: GroupSnapshot, me: String) {
+private fun PlanBudgetRow(usage: BudgetUsage, snapshot: GroupSnapshot, me: String, reveal: BarReveal) {
     val title = BudgetText.title(usage, snapshot) +
         if (usage.budget.groupId == null) "" else " · ${BudgetText.scope(usage.budget, snapshot)}"
-    val stateColor = when (usage.level) {
+    val percentColor = when (usage.level) {
         BudgetLevel.OK -> MaterialTheme.colorScheme.onSurfaceVariant
         BudgetLevel.WARN -> MaterialTheme.chimu.warning
         BudgetLevel.OVER -> MaterialTheme.colorScheme.error
@@ -188,40 +203,64 @@ private fun PlanBudgetRow(usage: BudgetUsage, snapshot: GroupSnapshot, me: Strin
             .semantics(mergeDescendants = true) { contentDescription = BudgetFormRules.rowDescription(usage, snapshot, me) },
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            // The budget's name is the row's subheader: bold, in full ink, a little larger than the detail under the bar.
+            Text(
+                title,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
             Text(
                 DashboardMath.budgetRight(usage),
-                fontSize = 14.sp,
-                fontWeight = if (usage.level == BudgetLevel.OK) FontWeight.Normal else FontWeight.SemiBold,
-                color = stateColor,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = percentColor,
                 textAlign = TextAlign.End,
-                modifier = Modifier.padding(top = 2.dp).weight(1f, fill = false),
+                modifier = Modifier.weight(1f, fill = false),
             )
         }
-        BudgetProgress(usage, Modifier.padding(top = 6.dp))
+        ProgressTrack(
+            DashboardMath.trackFraction(usage.barFraction, usage.spent > 0),
+            budgetFillColor(usage.level),
+            Modifier.padding(top = 8.dp),
+            reveal,
+        )
+        Text(
+            DashboardMath.budgetDetail(usage),
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 6.dp),
+        )
     }
 }
 
 // ------------------------------------------------------------------------------------------------ Recurring
 
 /**
- * Recurring: how much falls due in the next 30 days and the next three dates. The pencil opens the Recurring screen,
- * where every rule can be edited, paused or deleted.
+ * Recurring: how much falls due in the next 30 days and the next three dates, or "No recurring expenses set yet" when
+ * nothing is set up ([hasRules] false). The pencil opens the Recurring screen, where every rule can be edited, paused or deleted.
  */
 @Composable
-fun RecurringPlanCard(due: DueSoon, onEdit: () -> Unit, modifier: Modifier = Modifier) {
-    PlanCard("Recurring", "Edit recurring", onEdit, bottomPadding = 14.dp, modifier = modifier) {
+fun RecurringPlanCard(due: DueSoon, hasRules: Boolean, onEdit: () -> Unit, modifier: Modifier = Modifier) {
+    PlanCard("Recurring", "Edit recurring", onEdit, bottomPadding = if (hasRules) 14.dp else 18.dp, modifier = modifier) {
+        if (!hasRules) {
+            EmptyLine(DashboardMath.NO_RECURRING)
+            return@PlanCard
+        }
         Text(
             DashboardMath.dueLine(due),
             fontSize = 14.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
         )
-        due.items.take(DashboardMath.UPCOMING_SHOWN).forEach { item ->
+        due.items.take(DashboardMath.UPCOMING_SHOWN).forEachIndexed { i, item ->
             Row(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
+                    .staggerIn(i)
                     .semantics(mergeDescendants = true) { contentDescription = DashboardMath.dueDescription(item) },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -261,7 +300,7 @@ private fun DateBlock(date: LocalDate) {
  * opens the rest. The pencil opens the Goals screen.
  */
 @Composable
-fun GoalsPlanCard(progress: List<GoalProgress>, onEdit: () -> Unit, modifier: Modifier = Modifier) {
+fun GoalsPlanCard(progress: List<GoalProgress>, onEdit: () -> Unit, modifier: Modifier = Modifier, play: Boolean = true) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val head = DashboardMath.shownRows(progress, expanded = false)
     val tail = progress.drop(head.size)
@@ -269,20 +308,15 @@ fun GoalsPlanCard(progress: List<GoalProgress>, onEdit: () -> Unit, modifier: Mo
 
     PlanCard("Goals", "Edit goals", onEdit, bottomPadding = if (more) 4.dp else 18.dp, modifier = modifier) {
         if (progress.isEmpty()) {
-            Text(
-                "No goals yet. Use the pencil to add one.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
-            )
+            EmptyLine(DashboardMath.NO_GOALS)
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                head.forEach { PlanGoalRow(it) }
+                head.forEachIndexed { i, p -> PlanGoalRow(p, BarReveal(play, 560 + 90 * i)) }
             }
             if (more) {
                 Reveal(expanded) {
                     Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        tail.forEach { PlanGoalRow(it) }
+                        tail.forEach { PlanGoalRow(it, BarReveal(true, 120)) }
                     }
                 }
                 ExpandArrow(expanded, DashboardMath.toggleLabel("goals", progress.size, expanded)) { expanded = !expanded }
@@ -292,7 +326,7 @@ fun GoalsPlanCard(progress: List<GoalProgress>, onEdit: () -> Unit, modifier: Mo
 }
 
 @Composable
-private fun PlanGoalRow(p: GoalProgress) {
+private fun PlanGoalRow(p: GoalProgress, reveal: BarReveal) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -304,7 +338,7 @@ private fun PlanGoalRow(p: GoalProgress) {
             Text(p.goal.name, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Text("${p.percent}%", fontSize = 16.sp, fontWeight = FontWeight.Bold)
         }
-        GoalProgressBar(p, Modifier.padding(top = 6.dp))
+        ProgressTrack(DashboardMath.trackFraction(p.barFraction, p.saved > 0), goalFillColor(p), Modifier.padding(top = 8.dp), reveal)
         Text(
             DashboardMath.goalLine(p),
             fontSize = 14.sp,
