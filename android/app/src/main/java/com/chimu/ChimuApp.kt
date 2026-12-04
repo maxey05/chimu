@@ -26,6 +26,10 @@ class ChimuApp : Application() {
     lateinit var groups: GroupManager
         private set
 
+    /** Choices about the Group tab that stay on this phone, such as which group is listed first. */
+    lateinit var groupPrefs: GroupPrefs
+        private set
+
     /** Which apps and SMS senders are auto-logged (RFC-005). */
     lateinit var autoLog: AutoLogSettings
         private set
@@ -60,6 +64,7 @@ class ChimuApp : Application() {
             onReloaded = { me, budgets, txns, groups -> budgetAlerts.checkAll(me, budgets, txns, groups, LocalDate.now()) },
         )
         groups = GroupManager(SupaGroupApi, afterChange = sync::afterMembershipChange)
+        groupPrefs = GroupPrefs(PrefsAlertStore(prefs))
         autoLog = AutoLogSettings(prefs)
         intake = PaymentIntake(InboxStore(db), reader = SupabaseReader, online = { Connectivity.isOnline(this) })
         recurring = RecurringRepo(RecurringStore(db), onChanged = sync::onLocalChange)
