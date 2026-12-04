@@ -71,6 +71,8 @@ object ChimuIcons {
     val SignOut: ImageVector by lazy { stroked("sign_out", 1.8f, "M14 4H6.5A1.5 1.5 0 0 0 5 5.5v13A1.5 1.5 0 0 0 6.5 20H14", "M10 12h10M17 8.5l3.5 3.5-3.5 3.5") }
     val LineChart: ImageVector by lazy { stroked("line_chart", 2f, "M3 17c3-1 4-8 7-8s3.5 6 6.5 6S20 8 21 6") }
     val BarChart: ImageVector by lazy { stroked("bar_chart", 2f, "M5 20v-7M10 20V8M15 20v-5M20 20V5") }
+    /** A ring with one slice drawn over it (the Dashboard's donut / bars switch). */
+    val DonutChart: ImageVector by lazy { stroked("donut_chart", 2f, "M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0", "M12 4a8 8 0 0 1 8 8") }
     val Receipt: ImageVector by lazy { stroked("receipt", 2.2f, "M6 3h12v18l-3-2-3 2-3-2-3 2z", "M9 8h6M9 12h6") }
     val Transfer: ImageVector by lazy { stroked("transfer", 2.4f, "M4 8h15l-4-4M20 16H5l4 4") }
     val Repeat: ImageVector by lazy { stroked("repeat", 2.2f, "M17 2l4 4-4 4", "M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4", "M21 13v2a3 3 0 0 1-3 3H3") }

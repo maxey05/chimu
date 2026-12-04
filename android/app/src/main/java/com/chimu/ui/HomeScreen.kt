@@ -270,7 +270,7 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    ChartToggle(showBars) { showBars = it }
+                    ChartSwitch(ChimuIcons.LineChart, "Line chart", ChimuIcons.BarChart, "Bar chart", showBars, onChange = { showBars = it })
                     }
                     PeriodTabs(
                         pager = periodPager,
@@ -473,46 +473,6 @@ private fun MenuRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label
         modifier = Modifier.padding(horizontal = 6.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp)),
         contentPadding = PaddingValues(horizontal = 6.dp),
     )
-}
-
-/** Two small buttons that switch the Expenditures chart between a line and bars; a white pill slides under the chosen one. */
-@Composable
-private fun ChartToggle(showBars: Boolean, onChange: (Boolean) -> Unit) {
-    val x by animateDpAsState(if (showBars) 44.dp else 0.dp, tween(320, easing = EaseOutExpo), label = "chartToggle")
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.chimu.detailWash)
-            .padding(3.dp),
-    ) {
-        Box(
-            Modifier
-                .offset(x = x)
-                .size(44.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.surface)
-                .border(BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary), RoundedCornerShape(10.dp)),
-        )
-        Row {
-            ToggleButton(ChimuIcons.LineChart, "Line chart", !showBars) { onChange(false) }
-            ToggleButton(ChimuIcons.BarChart, "Bar chart", showBars) { onChange(true) }
-        }
-    }
-}
-
-@Composable
-private fun ToggleButton(icon: androidx.compose.ui.graphics.vector.ImageVector, name: String, selected: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            icon,
-            contentDescription = name,
-            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.chimu.outlineStrong,
-            modifier = Modifier.size(20.dp),
-        )
-    }
 }
 
 @Composable
