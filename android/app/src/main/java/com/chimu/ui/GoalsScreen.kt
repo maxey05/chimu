@@ -1,17 +1,13 @@
 package com.chimu.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -22,12 +18,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.chimu.ChimuApp
+import com.chimu.DashboardMath
 import com.chimu.GoalProgress
 import com.chimu.GoalRules
 import com.chimu.GoalText
@@ -117,34 +114,19 @@ private fun GoalRow(p: GoalProgress, walletName: String?, canAdd: Boolean, onEdi
     }
 }
 
+/** The bar's colour for a goal: the second accent once it is reached. It only adds to the words (RULES 21). */
+@Composable
+fun goalFillColor(p: GoalProgress): Color =
+    if (p.reached) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
+
 /**
  * The bar, the amounts and the state in words for one goal. The bar stops at full width however far past the target the
  * wallet is; the text carries the true percent and "Goal reached". Colour only adds to the words (RULES 21).
  */
 @Composable
 fun GoalProgressBar(p: GoalProgress, modifier: Modifier = Modifier) {
-    val scheme = MaterialTheme.colorScheme
-    val fillColor = if (p.reached) scheme.tertiary else scheme.primary
-    // Anything saved shows a sliver, even when it is well under 1% of the target.
-    val fraction = p.barFraction.coerceIn(0f, 1f).let { if (p.saved > 0) it.coerceAtLeast(0.02f) else 0f }
     Column(modifier) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(12.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(scheme.outlineVariant),
-        ) {
-            if (fraction > 0f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(fraction)
-                        .height(12.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(fillColor),
-                )
-            }
-        }
+        ProgressTrack(DashboardMath.trackFraction(p.barFraction, p.saved > 0), goalFillColor(p))
         Text(GoalText.summary(p), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 6.dp))
         Text(GoalText.status(p), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
         GoalText.plan(p)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }

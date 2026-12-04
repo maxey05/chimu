@@ -7,9 +7,7 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -44,7 +41,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -60,6 +56,7 @@ import com.chimu.BudgetRules
 import com.chimu.BudgetText
 import com.chimu.BudgetUsage
 import com.chimu.ChimuApp
+import com.chimu.DashboardMath
 import com.chimu.GroupSnapshot
 import com.chimu.Identity
 import com.chimu.Ledger
@@ -168,6 +165,14 @@ private fun BudgetRow(usage: BudgetUsage, snapshot: GroupSnapshot, me: String, o
     }
 }
 
+/** The bar's colour for a level of spending. It only adds to the words, never replaces them (RULES 21). */
+@Composable
+fun budgetFillColor(level: BudgetLevel): Color = when (level) {
+    BudgetLevel.OK -> MaterialTheme.colorScheme.primary
+    BudgetLevel.WARN -> MaterialTheme.colorScheme.tertiary
+    BudgetLevel.OVER -> MaterialTheme.colorScheme.error
+}
+
 /**
  * The bar, the amounts and the status in words, for one budget. Used on this screen and on Home. The
  * bar stops at full width however far over the limit the spending is; the text carries the true
@@ -176,31 +181,8 @@ private fun BudgetRow(usage: BudgetUsage, snapshot: GroupSnapshot, me: String, o
 @Composable
 fun BudgetProgress(usage: BudgetUsage, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
-    val fillColor = when (usage.level) {
-        BudgetLevel.OK -> scheme.primary
-        BudgetLevel.WARN -> scheme.tertiary
-        BudgetLevel.OVER -> scheme.error
-    }
-    // Anything spent shows a sliver, even when it is well under 1% of the limit.
-    val fraction = usage.barFraction.coerceIn(0f, 1f).let { if (usage.spent > 0) it.coerceAtLeast(0.02f) else 0f }
     Column(modifier) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(12.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(scheme.outlineVariant),
-        ) {
-            if (fraction > 0f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(fraction)
-                        .height(12.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(fillColor),
-                )
-            }
-        }
+        ProgressTrack(DashboardMath.trackFraction(usage.barFraction, usage.spent > 0), budgetFillColor(usage.level))
         Text(BudgetText.summary(usage), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 6.dp))
         Text(
             BudgetText.status(usage),
