@@ -467,15 +467,246 @@ class DashboardMathTest {
     }
 
     @Test
-    fun budgetRight_percentAndTheStateInWords() {
-        fun right(spent: Long, limit: Long): String {
+    fun budgetRight_isJustThePercent_neverTheStateWords() {
+        fun usage(spent: Long, limit: Long): BudgetUsage {
             val b = budget("b", limit, "food")
-            return DashboardMath.budgetRight(BudgetUsage(b, spent, BudgetRules.percent(spent, limit), BudgetRules.level(spent, limit)))
+            return BudgetUsage(b, spent, BudgetRules.percent(spent, limit), BudgetRules.level(spent, limit))
         }
-        assertEquals("80% · Close to the limit", right(80_000, 100_000))
-        assertEquals("51% · On track", right(51_000, 100_000))
-        assertEquals("100% · At the limit", right(100_000, 100_000))
-        assertEquals("120% · Over the limit by ₱200.00", right(120_000, 100_000))
+        assertEquals("51%", DashboardMath.budgetRight(usage(51_000, 100_000)))
+        assertEquals("80%", DashboardMath.budgetRight(usage(80_000, 100_000)))
+        assertEquals("100%", DashboardMath.budgetRight(usage(100_000, 100_000)))
+        assertEquals("120%", DashboardMath.budgetRight(usage(120_000, 100_000)))
+        // Not one of the three states Plan ahead used to write, whatever the level.
+        listOf(usage(10_000, 100_000), usage(85_000, 100_000), usage(100_000, 100_000), usage(150_000, 100_000)).forEach {
+            val text = DashboardMath.budgetRight(it) + DashboardMath.budgetDetail(it)
+            assertFalse(text, text.contains("On track") || text.contains("Close to") || text.contains("Over the limit") || text.contains("At the limit"))
+        }
+    }
+
+    @Test
+    fun budgetRightAndDetail_aBudgetWithNoLimitSaysSo() {
+        val b = budget("b", 0, "food")
+        val u = BudgetUsage(b, 25_000, 0, BudgetLevel.OK)
+        assertEquals("No limit set", DashboardMath.budgetRight(u))
+        assertEquals("₱250.00 spent", DashboardMath.budgetDetail(u))
+    }
+
+    @Test
+    fun budgetDetail_spentOfLimit() {
+        val b = budget("b", 600_000, "food")
+        val u = BudgetUsage(b, 480_000, 80, BudgetLevel.WARN)
+        assertEquals("₱4,800.00 of ₱6,000.00", DashboardMath.budgetDetail(u))
+    }
+
+    // ------------------------------------------------------------------ empty cards
+
+    @Test
+    fun emptyCardWording() {
+        assertEquals("No budgets set yet", DashboardMath.NO_BUDGETS)
+        assertEquals("No recurring expenses set yet", DashboardMath.NO_RECURRING)
+        assertEquals("No goals yet", DashboardMath.NO_GOALS)
+    }
+
+    @Test
+    fun hasRecurringExpenses_countsSetUpExpensesEvenWhenPaused() {
+        assertFalse(DashboardMath.hasRecurringExpenses(me, emptyList()))
+        assertTrue(DashboardMath.hasRecurringExpenses(me, listOf(rule("a", 100, "2026-12-05"))))
+        // Paused is still set up: the card then says "Nothing due", not "No recurring expenses set yet".
+        assertTrue(DashboardMath.hasRecurringExpenses(me, listOf(rule("a", 100, "2026-12-05", active = false))))
+    }
+
+    @Test
+    fun hasRecurringExpenses_ignoresIncomeDeletedAndOtherPeoplesRules() {
+        val rules = listOf(
+            rule("income", 100, "2026-12-05", type = TxnType.INCOME),
+            rule("theirs", 100, "2026-12-05", owner = ana),
+        )
+        assertFalse(DashboardMath.hasRecurringExpenses(me, rules))
+        assertFalse(DashboardMath.hasRecurringExpenses(me, listOf(rule("gone", 100, "2026-12-05").copy(deleted = true))))
+    }
+
+    // ------------------------------------------------------------------ net
+
+    @Test
+    fun isNetNegative_onlyWhenMoreWentOutThanCameIn() {
+        assertTrue(DashboardMath.isNetNegative(income = 100_000, spent = 100_001))
+        assertFalse(DashboardMath.isNetNegative(income = 100_000, spent = 100_000))
+        assertFalse(DashboardMath.isNetNegative(income = 100_000, spent = 40_000))
+        assertTrue(DashboardMath.isNetNegative(income = 0, spent = 1))
+    }
+
+    // ------------------------------------------------------------------ the bar view
+
+    private fun seg(slug: String?, label: String, spent: Long) = DonutSegment(slug, label, spent, 0.1f)
+
+    @Test
+    fun barOrder_smallestFirstSoTheBiggestIsOnTheRight() {
+        val segs = listOf(seg("food", "Food & Dining", 500), seg("bills", "Bills & Utilities", 120), seg(null, "Other categories", 30), seg("health", "Health", 900))
+        assertEquals(listOf(30L, 120L, 500L, 900L), DashboardMath.barOrder(segs).map { it.spent })
+        assertNull(DashboardMath.barOrder(segs).first().slug)
+        assertEquals("health", DashboardMath.barOrder(segs).last().slug)
+    }
+
+    @Test
+    fun barOrder_tiesFallBackToTheNameSoItNeverJumps() {
+        val segs = listOf(seg("travel", "Travel", 100), seg("health", "Health", 100), seg("bills", "Bills & Utilities", 100))
+        assertEquals(listOf("bills", "health", "travel"), DashboardMath.barOrder(segs).map { it.slug })
+        assertEquals(DashboardMath.barOrder(segs), DashboardMath.barOrder(segs.reversed()))
+    }
+
+    @Test
+    fun barOrder_emptyIsEmpty() {
+        assertTrue(DashboardMath.barOrder(emptyList()).isEmpty())
+    }
+
+    @Test
+    fun barFraction_tallestIsFull_smallStillShows_nothingIsNothing() {
+        assertEquals(1f, DashboardMath.barFraction(900, 900), 0f)
+        assertEquals(0.5f, DashboardMath.barFraction(450, 900), 0.0001f)
+        assertEquals(DashboardMath.BAR_MIN_FRACTION, DashboardMath.barFraction(1, 900), 0f)
+        assertEquals(0f, DashboardMath.barFraction(0, 900), 0f)
+        assertEquals(0f, DashboardMath.barFraction(100, 0), 0f)
+    }
+
+    @Test
+    fun barLabel_shortNamesForTheNarrowColumns() {
+        assertEquals("Food", DashboardMath.barLabel(seg("food", "Food & Dining", 1)))
+        assertEquals("Bills", DashboardMath.barLabel(seg("bills", "Bills & Utilities", 1)))
+        assertEquals("Others", DashboardMath.barLabel(seg(null, "Other categories", 1)))
+        assertEquals("Misc", DashboardMath.barLabel(seg(Categories.OTHER, "Other", 1)))
+        // Every expense category has a label short enough for a column (7 letters), and the labels are all different.
+        val labels = Categories.expense.map { DashboardMath.barLabel(seg(it.slug, it.label, 1)) }
+        assertTrue(labels.toString(), labels.all { it.length <= 7 })
+        assertEquals(labels.size, (labels + "Others").toSet().size - 1)
+    }
+
+    @Test
+    fun compactMoney_fitsAboveABar() {
+        assertEquals("₱0", DashboardMath.compactMoney(0))
+        assertEquals("₱850", DashboardMath.compactMoney(85_000))
+        assertEquals("₱999", DashboardMath.compactMoney(99_949))
+        assertEquals("₱1k", DashboardMath.compactMoney(100_000))
+        assertEquals("₱1.2k", DashboardMath.compactMoney(123_456))
+        assertEquals("₱13.9k", DashboardMath.compactMoney(1_386_150))
+        assertEquals("₱999.5k", DashboardMath.compactMoney(99_950_000))
+        assertEquals("₱1M", DashboardMath.compactMoney(99_999_900))
+        assertEquals("₱1.5M", DashboardMath.compactMoney(150_000_000))
+        assertEquals("-₱1.2k", DashboardMath.compactMoney(-123_456))
+    }
+
+    @Test
+    fun compactMoney_roundingNeverShowsFourDigitsOrAThousandK() {
+        // 999.60 pesos rounds up to a thousand: "₱1k", not "₱1000".
+        assertEquals("₱1k", DashboardMath.compactMoney(99_960))
+        // 999,960 pesos rounds up to a million: "₱1M", not "₱1000k".
+        assertEquals("₱1M", DashboardMath.compactMoney(99_996_000))
+    }
+
+    @Test
+    fun barsDescription_readsFromTheSmallestBar() {
+        val model = DashboardMath.donut(listOf(cat("food", 50_000), cat("bills", 12_000)), 62_000, 100_000)
+        val text = DashboardMath.barsDescription(model)
+        assertEquals(
+            "Bar chart, smallest to largest. Spent ₱620.00, of ₱1,000.00. Bills & Utilities ₱120.00. Food & Dining ₱500.00.",
+            text,
+        )
+    }
+
+    // ------------------------------------------------------------------ a category's expenses
+
+    private fun exp(
+        id: String,
+        amount: Long,
+        date: String = "2026-11-10",
+        category: String? = "food",
+        merchant: String? = null,
+        wallet: String = "w1",
+        owner: String = me,
+        status: String = "confirmed",
+        type: TxnType = TxnType.EXPENSE,
+        deleted: Boolean = false,
+    ) = Txn(
+        id = id, ownerId = owner, type = type, walletId = wallet, toWalletId = if (type == TxnType.TRANSFER) "w2" else null,
+        amount = amount, date = date, category = category, merchant = merchant, note = null, isBusiness = false,
+        status = status, deleted = deleted,
+    )
+
+    private val wallets = listOf(Wallet("w1", me, "GCash", WalletType.GCASH, 0), Wallet("w2", me, "Cash", WalletType.CASH, 0))
+
+    @Test
+    fun expensesIn_isExactlyWhatTheCategoryRowAddsUp() {
+        val txns = listOf(
+            exp("a", 12_000, "2026-11-28", "food", "Jollibee"),
+            exp("b", 6_800, "2026-11-22", "food", "Mang Inasal"),
+            exp("c", 30_000, "2026-11-23", "transport", "Shell"),
+            exp("d", 500, "2026-11-01", "mystery", "Unknown thing"),   // unknown category counts as Other
+            exp("e", 700, "2026-11-02", null, null),                    // so does no category
+            exp("f", 9_000, "2026-10-31", "food", "Last month"),       // another month
+            exp("g", 9_000, "2026-11-05", "food", "Theirs", owner = ana),
+            exp("h", 9_000, "2026-11-05", "food", "Waiting", status = "inbox"),
+            exp("i", 9_000, "2026-11-05", "food", "Deleted", deleted = true),
+            exp("j", 9_000, "2026-11-05", "food", "Salary", type = TxnType.INCOME),
+            exp("k", 9_000, "2026-11-05", "food", "Move", type = TxnType.TRANSFER),
+            exp("l", 0, "2026-11-05", "food", "Not read yet"),
+        )
+        // Every category on the dashboard: its dropdown adds up to its total.
+        for (c in TopCategories.spentByCategory(txns, "2026-11", me)) {
+            val rows = TopCategories.expensesIn(txns, "2026-11", me, c.slug)
+            assertEquals(c.slug, c.spent, rows.sumOf { it.amount })
+        }
+        assertEquals(listOf("a", "b"), TopCategories.expensesIn(txns, "2026-11", me, "food").map { it.id })
+        assertEquals(listOf("e", "d").sorted(), TopCategories.expensesIn(txns, "2026-11", me, "other").map { it.id }.sorted())
+        assertTrue(TopCategories.expensesIn(txns, "2026-11", me, "health").isEmpty())
+    }
+
+    @Test
+    fun expensesIn_newestFirst_sameDayBiggestFirst_thenById() {
+        val txns = listOf(
+            exp("old", 100, "2026-11-02"),
+            exp("sameSmall", 200, "2026-11-20"),
+            exp("sameBig", 900, "2026-11-20"),
+            exp("tieB", 300, "2026-11-25"),
+            exp("tieA", 300, "2026-11-25"),
+        )
+        assertEquals(listOf("tieA", "tieB", "sameBig", "sameSmall", "old"), TopCategories.expensesIn(txns, "2026-11", me, "food").map { it.id })
+    }
+
+    @Test
+    fun categoryExpenses_titleWalletAmountAndDate() {
+        val rows = DashboardMath.categoryExpenses(
+            listOf(exp("a", 124_500, "2026-11-28", "food", "Jollibee"), exp("b", 6_800, "2026-11-03", "food", null, wallet = "gone")),
+            "2026-11", me, "food", wallets,
+        )
+        val a = rows[0]
+        assertEquals("Jollibee", a.title)
+        assertEquals("GCash", a.walletName)
+        assertEquals("-₱1,245.00", a.amountText)
+        assertEquals("28", a.day)
+        assertEquals("NOV", a.monthShort)
+        assertEquals("Jollibee, -₱1,245.00, GCash, Nov 28", a.description)
+        // No merchant: named by the category. A wallet that is gone reads "Wallet".
+        assertEquals("Food & Dining", rows[1].title)
+        assertEquals("Wallet", rows[1].walletName)
+        assertEquals("3", rows[1].day)
+    }
+
+    @Test
+    fun categoryExpenses_aBlankMerchantFallsBackToTheCategory() {
+        val rows = DashboardMath.categoryExpenses(listOf(exp("a", 100, merchant = "   ", category = "groceries")), "2026-11", me, "groceries", wallets)
+        assertEquals("Groceries", rows.single().title)
+    }
+
+    @Test
+    fun expenseCountLine_singularAndPlural() {
+        assertEquals("1 expense in November", DashboardMath.expenseCountLine(1, "November"))
+        assertEquals("5 expenses in November", DashboardMath.expenseCountLine(5, "November"))
+    }
+
+    @Test
+    fun categoryToggleLabel_saysWhatPressingDoes() {
+        val c = cat("food", 100)
+        assertEquals("Show expenses for Food & Dining", DashboardMath.categoryToggleLabel(c, expanded = false))
+        assertEquals("Hide expenses for Food & Dining", DashboardMath.categoryToggleLabel(c, expanded = true))
     }
 
     // ------------------------------------------------------------------ goal celebrations
@@ -501,5 +732,22 @@ class DashboardMathTest {
         celebrations.markCelebrated(me, "one")
         assertEquals("two", celebrations.pending(me, listOf(one, two))?.goal?.id)
         assertNotNull(celebrations.pending(ana, listOf(one)))
+    }
+
+    @Test
+    fun trackFraction_nothingToShowIsEmpty() {
+        assertEquals(0f, DashboardMath.trackFraction(0.8f, hasAmount = false), 0.0001f)
+    }
+
+    @Test
+    fun trackFraction_smallAmountsKeepASliver() {
+        assertEquals(0.02f, DashboardMath.trackFraction(0.001f, hasAmount = true), 0.0001f)
+        assertEquals(0.02f, DashboardMath.trackFraction(0f, hasAmount = true), 0.0001f)
+    }
+
+    @Test
+    fun trackFraction_stopsAtFullWidth() {
+        assertEquals(1f, DashboardMath.trackFraction(3.5f, hasAmount = true), 0.0001f)
+        assertEquals(0.5f, DashboardMath.trackFraction(0.5f, hasAmount = true), 0.0001f)
     }
 }

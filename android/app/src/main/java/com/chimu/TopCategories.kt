@@ -27,7 +27,7 @@ object TopCategories {
         for (txn in txns) {
             if (txn.ownerId != ownerId || txn.deleted || txn.status == "inbox") continue
             if (txn.type != TxnType.EXPENSE || Ledger.monthOf(txn.date) != month) continue
-            val slug = if (txn.category in expenseSlugs) txn.category!! else Categories.OTHER
+            val slug = slugOf(txn)
             byCategory[slug] = (byCategory[slug] ?: 0L) + txn.amount
         }
         return byCategory
@@ -35,6 +35,20 @@ object TopCategories {
             .map { (slug, spent) -> CategorySpend(slug, Categories.label(slug), spent) }
             .sortedWith(compareByDescending<CategorySpend> { it.spent }.thenBy { it.label.lowercase() }.thenBy { it.slug })
     }
+
+    /** The category an expense is counted under: its own when it is a known expense category, else Other. */
+    private fun slugOf(txn: Txn): String = if (txn.category in expenseSlugs) txn.category!! else Categories.OTHER
+
+    /**
+     * The expenses that add up to one category's total in [spentByCategory]: the same owner, month and rules, so the
+     * amounts always sum to the figure on the category's row. Newest day first; the same day is ordered by amount, then id,
+     * so the list never jumps around. Rows with nothing in them (a scan not read yet) are left out.
+     */
+    fun expensesIn(txns: List<Txn>, month: String, ownerId: String, slug: String): List<Txn> =
+        txns.filter { txn ->
+            txn.ownerId == ownerId && !txn.deleted && txn.status != "inbox" && txn.type == TxnType.EXPENSE &&
+                Ledger.monthOf(txn.date) == month && txn.amount > 0 && slugOf(txn) == slug
+        }.sortedWith(compareByDescending<Txn> { it.date }.thenByDescending { it.amount }.thenBy { it.id })
 
     /** The first [limit] entries of [spentByCategory]: what Home draws. */
     fun top(txns: List<Txn>, month: String, ownerId: String, limit: Int = HOME_LIMIT): List<CategorySpend> =

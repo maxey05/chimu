@@ -260,9 +260,140 @@ object DashboardMath {
         is GoalPlan.Monthly -> "${Money.format(p.saved)} of ${Money.format(p.goal.target)} · ${Money.format(plan.perMonth)} a month"
     }
 
-    /** The one budget row's right-hand text: "80% · Close to the limit". */
+    /**
+     * The one budget row's right-hand text: just the percent ("80%"). The Plan ahead card no longer writes On track, Close to
+     * the limit or Over the limit; the bar's colour and the Budgets screen carry that, and a screen reader still hears it in
+     * [BudgetText.describe]. A budget with no limit says so instead.
+     */
     fun budgetRight(usage: BudgetUsage): String =
-        if (usage.budget.monthlyLimit <= 0) BudgetText.status(usage) else "${usage.percent}% · ${BudgetText.status(usage)}"
+        if (usage.budget.monthlyLimit <= 0) BudgetText.status(usage) else "${usage.percent}%"
+
+    /** The line under a budget's bar: "₱4,800.00 of ₱6,000.00", or "₱4,800.00 spent" when there is no limit. */
+    fun budgetDetail(usage: BudgetUsage): String =
+        if (usage.budget.monthlyLimit <= 0) "${Money.format(usage.spent)} spent"
+        else "${Money.format(usage.spent)} of ${Money.format(usage.budget.monthlyLimit)}"
+
+    // ---------------------------------------------------------------- empty cards
+
+    /**
+     * How full a budget or goal bar is drawn, from 0 to 1: nothing when there is nothing to show, otherwise the share
+     * held to 0..1 (a bar stops at full width however far over it is) and never less than a 2% sliver, so that a small
+     * amount is still seen. One rule for the Budgets screen, the Goals screen and the Dashboard.
+     */
+    fun trackFraction(share: Float, hasAmount: Boolean): Float =
+        if (!hasAmount) 0f else share.coerceIn(0f, 1f).coerceAtLeast(0.02f)
+
+    const val NO_BUDGETS = "No budgets set yet"
+    const val NO_RECURRING = "No recurring expenses set yet"
+    const val NO_GOALS = "No goals yet"
+
+    /**
+     * True when [me] has set up at least one recurring expense, paused or not. The Recurring card says "Nothing due in the
+     * next 30 days" for that, and [NO_RECURRING] only when there is nothing set up at all. Income rules do not count.
+     */
+    fun hasRecurringExpenses(me: String, rules: List<RecurringRule>): Boolean =
+        RecurringRules.visible(me, rules).any { it.type == TxnType.EXPENSE }
+
+    // ---------------------------------------------------------------- net
+
+    /** True when more went out than came in, so the Net figure is shown in the quieter Spent colour. */
+    fun isNetNegative(income: Long, spent: Long): Boolean = income - spent < 0
+
+    // ---------------------------------------------------------------- the bar view
+
+    /** The shortest a bar is drawn, as a share of the tallest, so a small but real amount still shows. */
+    const val BAR_MIN_FRACTION = 0.04f
+
+    /** The donut's arcs smallest first, so the bar chart reads small to large and the biggest sits on the right. */
+    fun barOrder(segments: List<DonutSegment>): List<DonutSegment> =
+        segments.sortedWith(compareBy<DonutSegment> { it.spent }.thenBy { it.label.lowercase() }.thenBy { it.slug ?: "" })
+
+    /** A bar's height as a share of the tallest one, 0..1. Nothing spent is 0; anything spent is at least [BAR_MIN_FRACTION]. */
+    fun barFraction(spent: Long, largest: Long): Float =
+        if (spent <= 0 || largest <= 0) 0f else (spent.toDouble() / largest).toFloat().coerceIn(BAR_MIN_FRACTION, 1f)
+
+    /** The short name under a bar. The full names are in the list below the chart and in the spoken description. */
+    fun barLabel(segment: DonutSegment): String = when (segment.slug) {
+        null -> "Others"
+        "food" -> "Food"
+        "groceries" -> "Grocery"
+        "transport" -> "Transit"
+        "bills" -> "Bills"
+        "shopping" -> "Shop"
+        "health" -> "Health"
+        "education" -> "School"
+        "entertainment" -> "Fun"
+        "travel" -> "Travel"
+        Categories.OTHER -> "Misc"
+        else -> segment.label
+    }
+
+    /**
+     * An amount that fits above a narrow bar: "₱850", "₱1.2k", "₱13.9k", "₱1.5M". Rounded half up; a trailing ".0" is
+     * dropped. The exact amounts are in the list below the chart.
+     */
+    fun compactMoney(centavos: Long): String {
+        if (centavos < 0) return "-" + compactMoney(-centavos)
+        val pesos = (centavos + 50) / 100
+        if (pesos < 1_000) return "₱$pesos"
+        val thousandsTenths = (pesos + 50) / 100
+        if (thousandsTenths < 10_000) return "₱${tenths(thousandsTenths)}k"
+        return "₱${tenths((pesos + 50_000) / 100_000)}M"
+    }
+
+    private fun tenths(t: Long): String = if (t % 10 == 0L) "${t / 10}" else "${t / 10}.${t % 10}"
+
+    /** One sentence for a screen reader: the chart's order, the spend, then each bar from the smallest. */
+    fun barsDescription(model: DonutModel): String {
+        val head = "Bar chart, smallest to largest. Spent ${Money.format(model.spent)}, ${donutLimitLine(model)}."
+        val bars = barOrder(model.segments)
+        if (bars.isEmpty()) return head
+        return "$head " + bars.joinToString(". ") { "${it.label} ${Money.format(it.spent)}" } + "."
+    }
+
+    // ---------------------------------------------------------------- a category's expenses (the dropdown)
+
+    /** One expense in a category's dropdown, ready to draw. */
+    data class CategoryExpense(
+        val id: String,
+        val title: String,
+        val walletName: String,
+        /** "-₱1,245.00". */
+        val amountText: String,
+        /** The day of the month, "28", over [monthShort], "NOV". */
+        val day: String,
+        val monthShort: String,
+        val description: String,
+    )
+
+    /** "1 expense in November" or "5 expenses in November". */
+    fun expenseCountLine(count: Int, monthName: String): String = "$count ${if (count == 1) "expense" else "expenses"} in $monthName"
+
+    /** The row's spoken label, which names what pressing it does: "Show expenses for Food & Dining". */
+    fun categoryToggleLabel(entry: CategorySpend, expanded: Boolean): String =
+        if (expanded) "Hide expenses for ${entry.label}" else "Show expenses for ${entry.label}"
+
+    /**
+     * The expenses under one top category for [month] (`YYYY-MM`), newest first (see [TopCategories.expensesIn]). A row is
+     * named by its merchant, else by the category. [wallets] gives the wallet's name; a wallet that is gone reads "Wallet".
+     */
+    fun categoryExpenses(txns: List<Txn>, month: String, me: String, slug: String, wallets: List<Wallet>): List<CategoryExpense> =
+        TopCategories.expensesIn(txns, month, me, slug).map { txn ->
+            val title = txn.merchant?.takeIf { it.isNotBlank() } ?: Categories.label(slug)
+            val wallet = wallets.firstOrNull { it.id == txn.walletId }?.name ?: "Wallet"
+            val date = runCatching { LocalDate.parse(txn.date) }.getOrNull()
+            val amount = Money.formatSigned(txn.type, txn.amount)
+            CategoryExpense(
+                id = txn.id,
+                title = title,
+                walletName = wallet,
+                amountText = amount,
+                day = date?.dayOfMonth?.toString() ?: txn.date.takeLast(2),
+                monthShort = date?.month?.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)?.uppercase(Locale.ENGLISH) ?: "",
+                description = "$title, $amount, $wallet, " +
+                    (date?.format(DateTimeFormatter.ofPattern("MMM d", Locale.ENGLISH)) ?: txn.date),
+            )
+        }
 }
 
 /**
