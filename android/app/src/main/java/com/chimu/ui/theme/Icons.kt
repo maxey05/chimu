@@ -83,4 +83,14 @@ object ChimuIcons {
     private const val PUPIL = "M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0"
     val Eye: ImageVector by lazy { stroked("eye", 2f, EYE, PUPIL) }
     val EyeOff: ImageVector by lazy { stroked("eye_off", 2f, EYE, PUPIL, "M4 4l16 16") }
+
+    // Group screens (v11): a chevron into a group, copy and share for the invite code, a ticket for joining with a code.
+    val ChevronRight: ImageVector by lazy { stroked("chevron_right", 2.4f, "M9 6l6 6-6 6") }
+    val Copy: ImageVector by lazy {
+        stroked("copy", 2f, "M8.5 8.5h9A1.5 1.5 0 0 1 19 10v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 7 19v-9a1.5 1.5 0 0 1 1.5-1.5z", "M5 15.5v-10A1.5 1.5 0 0 1 6.5 4h9")
+    }
+    val Share: ImageVector by lazy { stroked("share", 2f, "M12 15V4M8 8l4-4 4 4", "M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6") }
+    val Ticket: ImageVector by lazy {
+        stroked("ticket", 2f, "M4 8.5A1.5 1.5 0 0 1 5.5 7h13A1.5 1.5 0 0 1 20 8.5V10a2 2 0 0 0 0 4v1.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 15.5V14a2 2 0 0 0 0-4z", "M14 7v10")
+    }
 }
