@@ -1,5 +1,15 @@
 package com.chimu.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -52,6 +62,7 @@ import com.chimu.GoalRules
 import com.chimu.Identity
 import com.chimu.Ledger
 import com.chimu.MonthTotals
+import com.chimu.DonutModel
 import com.chimu.TopCategories
 import com.chimu.VsLastMonth
 import com.chimu.ui.theme.ChimuIcons
@@ -107,6 +118,17 @@ fun DashboardScreen(
     }
     val yearChoices = remember(txns, today, month) { (DashboardMath.years(txns, today) + month.year).distinct().sortedDescending() }
 
+    // Donut or bars, and the one category whose expenses are open. Both survive a rotation; the open one closes when the month changes.
+    var showBars by rememberSaveable { mutableStateOf(false) }
+    var openSlug by rememberSaveable(picked) { mutableStateOf<String?>(null) }
+    val expenses = remember(topCategories, txns, picked, me, wallets) {
+        topCategories.associate { it.slug to DashboardMath.categoryExpenses(txns, picked, me, it.slug, wallets) }
+    }
+
+    // The page's entrance waits until this tab is in view (the pager composes the next tab early), then plays once.
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(active) { if (active) entered = true }
+
     // "Goal reached!" shows once per goal, and only while this tab is the one in view.
     var celebrating by remember { mutableStateOf<GoalProgress?>(null) }
     LaunchedEffect(progress, active) {
@@ -158,19 +180,55 @@ fun DashboardScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                SpendDonut(donut)
-                DonutStatus(donut)
+                Column(
+                    Modifier.fillMaxWidth().riseIn(entered, 200),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Spending",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f).semantics { heading() },
+                        )
+                        ChartSwitch(ChimuIcons.DonutChart, "Donut chart", ChimuIcons.BarChart, "Bar chart", showBars, onChange = { showBars = it })
+                    }
+                    ChartSwapper(showBars, donut, entered)
+                    DonutStatus(donut)
+                }
 
-                SectionTitle("Top categories")
-                TopCategoriesList(topCategories, totals.spent, DashboardMath.monthName(month))
+                Column(
+                    Modifier.fillMaxWidth().riseIn(entered, 330),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    SectionTitle("Top categories")
+                    TopCategoriesList(
+                        topCategories,
+                        totals.spent,
+                        DashboardMath.monthName(month),
+                        expenses,
+                        openSlug,
+                        onToggle = { slug -> openSlug = if (openSlug == slug) null else slug },
+                    )
+                }
 
-                SectionTitle("Net Worth")
-                NetPanel(totals, vsLast)
+                Column(Modifier.fillMaxWidth().riseIn(entered, 460), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    SectionTitle("Net Worth")
+                    NetPanel(totals, vsLast)
+                }
 
-                SectionTitle("Plan ahead")
-                BudgetsPlanCard(usages, groupSnapshot, me, onEdit = onBudgets)
-                RecurringPlanCard(due, onEdit = onRecurring)
-                GoalsPlanCard(progress, onEdit = onGoals)
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    SectionTitle("Plan ahead")
+                    BudgetsPlanCard(usages, groupSnapshot, me, onEdit = onBudgets, modifier = Modifier.riseIn(entered, 590), play = entered)
+                    RecurringPlanCard(
+                        due,
+                        hasRules = DashboardMath.hasRecurringExpenses(me, rules),
+                        onEdit = onRecurring,
+                        modifier = Modifier.riseIn(entered, 710),
+                    )
+                    GoalsPlanCard(progress, onEdit = onGoals, modifier = Modifier.riseIn(entered, 830), play = entered)
+                }
 
                 Footer(showChimu = celebrating == null)
             }
@@ -189,6 +247,31 @@ fun DashboardScreen(
     }
 }
 
+/**
+ * The donut or the bars. Swapping fades the old chart out and brings the new one in from 96% of its size (260 ms); the new
+ * chart then draws itself, so the ring sweeps or the bars grow each time it is chosen. With animations off it just changes.
+ */
+@Composable
+private fun ChartSwapper(showBars: Boolean, donut: DonutModel, play: Boolean) {
+    val reduce = rememberReduceMotion()
+    AnimatedContent(
+        targetState = showBars,
+        transitionSpec = {
+            if (reduce) {
+                EnterTransition.None togetherWith ExitTransition.None
+            } else {
+                (fadeIn(tween(260, delayMillis = 60, easing = DashboardEase)) + scaleIn(tween(260, delayMillis = 60, easing = DashboardEase), initialScale = 0.96f)) togetherWith
+                    fadeOut(tween(160))
+            }
+        },
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+        label = "chartSwap",
+    ) { bars ->
+        if (bars) SpendBars(donut, play) else SpendDonut(donut, play = play)
+    }
+}
+
 /** A subheading, left-aligned across the full width (Barlow, as the other screens' subheadings). */
 @Composable
 private fun SectionTitle(text: String) {
@@ -202,7 +285,7 @@ private fun SectionTitle(text: String) {
 
 /** "On track · 43% of your budget used", with the state in words and a little heavier. */
 @Composable
-private fun DonutStatus(model: com.chimu.DonutModel) {
+private fun DonutStatus(model: DonutModel) {
     val scheme = MaterialTheme.colorScheme
     val text = DashboardMath.donutStatus(model)
     val stateColor = when {
@@ -231,6 +314,14 @@ private fun DonutStatus(model: com.chimu.DonutModel) {
 @Composable
 private fun NetPanel(totals: MonthTotals, vsLast: VsLastMonth?) {
     val scheme = MaterialTheme.colorScheme
+    val reduce = rememberReduceMotion()
+    // More out than in: the Net figure takes the quieter Spent colour (not the grey `loss`, which is not allowed on this wash).
+    // The minus sign still carries it, so colour alone says nothing. The change eases over 300 ms.
+    val netColor by animateColorAsState(
+        targetValue = if (DashboardMath.isNetNegative(totals.income, totals.spent)) scheme.onSurfaceVariant else scheme.onSurface,
+        animationSpec = if (reduce) snap<Color>() else tween<Color>(300, easing = DashboardEase),
+        label = "netColor",
+    )
     Column(
         Modifier
             .fillMaxWidth()
@@ -242,7 +333,7 @@ private fun NetPanel(totals: MonthTotals, vsLast: VsLastMonth?) {
         AmountRow("Income", DashboardMath.incomeText(totals.income), 20.sp, FontWeight.Normal, scheme.onSurface)
         AmountRow("Spent", DashboardMath.spentText(totals.spent), 20.sp, FontWeight.Normal, scheme.onSurfaceVariant)
         DashedRule()
-        AmountRow("Net", DashboardMath.netText(totals.income, totals.spent), 24.sp, FontWeight.SemiBold, scheme.onSurface)
+        AmountRow("Net", DashboardMath.netText(totals.income, totals.spent), 24.sp, FontWeight.SemiBold, netColor)
         if (vsLast != null) VsLastMonthRow(vsLast)
     }
 }
